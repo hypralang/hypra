@@ -149,3 +149,17 @@ fn from_html_writes_the_page_once_and_reports_its_mistakes() {
     assert_eq!(hypra(&["from-html", "--out"]).0, 2);
     assert_eq!(hypra(&["from-html", "missing.html"]).0, 2);
 }
+
+#[test]
+fn html_pages_are_checked_but_never_built() {
+    let page = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("check.html");
+    std::fs::write(&page, "<p>Hi\n<img src=/a.jpg></b>").unwrap();
+    let page = page.to_str().unwrap();
+    let (code, stderr) = hypra(&["check", page]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(stderr.contains("check.html:2:1") && stderr.contains("note: `</b>` closes nothing"), "{stderr}");
+    for args in [&["build", page][..], &["check", page, "--data", "x.json"]] {
+        let (code, stderr) = hypra(args);
+        assert!(code == 2 && stderr.contains("is HTML"), "{stderr}");
+    }
+}

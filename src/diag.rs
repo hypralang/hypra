@@ -61,17 +61,18 @@ impl Diagnostic {
         }
         let line_no = self.pos.line.to_string();
         let pad = " ".repeat(line_no.len());
-        let text = crate::line_of(src, self.pos.line);
+        let (text, col) = around(crate::line_of(src, self.pos.line), self.pos.col);
+        // what's underlined can be longer than what's shown
+        let len = self.len.min(text.chars().count().saturating_sub(col - 1).max(1));
         // tabs stay tabs, so the caret lines up however wide the terminal shows them
-        let caret_pad: String =
-            text.chars().take(self.pos.col.saturating_sub(1)).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        let caret_pad: String = text.chars().take(col - 1).map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
         let mut out = format!(
             "{kind}[{}]: {}\n{pad}--> {file}:{}:{}\n{pad} |\n{line_no} | {text}\n{pad} | {caret_pad}{}\n",
             self.code,
             self.message,
             self.pos.line,
             self.pos.col,
-            "^".repeat(self.len)
+            "^".repeat(len)
         );
         if let Some(help) = &self.help {
             out.push_str(&format!("{pad} = help: {help}\n"));
@@ -93,6 +94,23 @@ impl Diagnostic {
             "docs": crate::help::rule_url(&self.code),
         })
     }
+}
+
+/// A source line and the column in it. A very long line, like minified HTML, is cut to what's around the column.
+fn around(line: &str, col: usize) -> (String, usize) {
+    const LONGEST: usize = 240;
+    const SHOWN: usize = 120;
+    let col = col.max(1);
+    let length = line.chars().count();
+    if length <= LONGEST {
+        return (line.to_string(), col);
+    }
+    let start = (col - 1).saturating_sub(20).min(length);
+    let mut text: String = line.chars().skip(start).take(SHOWN).collect();
+    if start + SHOWN < length {
+        text.push('…');
+    }
+    if start == 0 { (text, col) } else { (format!("…{text}"), col - start + 1) }
 }
 
 /// Returns the closest candidate within a small edit distance, for "did you mean" hints.

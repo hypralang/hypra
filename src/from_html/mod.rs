@@ -1,13 +1,16 @@
 //! `hypra from-html`: writes an HTML page as a Hypra page that compiles to the same HTML, apart from what browsers
 //! don't show. The page's mistakes stay in it, for the compiler to report.
 
+mod check;
 mod entities;
 mod parse;
 
 use crate::elements::{self, Spec};
 use crate::html;
-use crate::parser::{Braces, Piece, pieces};
-use parse::{Document, Element, Node, parse};
+use crate::parser::{Braces, Item, Piece, pieces};
+use parse::{Document, Element, Node, Tag, parse};
+
+pub use check::{Checked, check};
 
 /// Something in the HTML that Hypra can't write as it was, or that a browser had to repair.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +23,10 @@ pub struct Note {
 pub struct Converted {
     pub source: String,
     pub notes: Vec<Note>,
+    /// Has a doctype, `<html>`, `<head>`, `<body>` or `<title>`, so it isn't a piece of a page.
+    pub whole: bool,
+    /// Where things in the source come from: their line and column there, in order, and the tag in the HTML.
+    places: Vec<((usize, usize), Tag)>,
 }
 
 /// Lines longer than this are broken up where possible.
@@ -28,15 +35,48 @@ const WIDTH: usize = 100;
 pub fn convert(source: &str) -> Converted {
     let mut notes = vec![];
     let doc = parse(source.trim_start_matches('\u{feff}'), &mut notes);
-    let mut writer = Writer { out: String::new(), notes: &mut notes };
+    let whole = doc.whole;
+    let mut writer = Writer { out: String::new(), settings: vec![], tags: vec![], notes: &mut notes };
     writer.page(doc);
-    let out = writer.out;
+    let Writer { out, settings, tags, .. } = writer;
     notes.sort_by_key(|n| n.line);
-    Converted { source: out, notes }
+    let places = places(&out, &settings, &tags);
+    Converted { source: out, notes, whole, places }
+}
+
+/// Finds the elements in the written page. They're in the order of `tags`, which starts with the page's own.
+fn places(source: &str, settings: &[(&str, Tag)], tags: &[Tag]) -> Vec<((usize, usize), Tag)> {
+    fn walk(items: &[Item], found: &mut Vec<(usize, usize)>) {
+        for item in items {
+            if let Item::Element(e) = item {
+                found.push((e.pos.line, e.pos.col));
+                walk(&e.children, found);
+            }
+        }
+    }
+    // a page nested deeper than the parser allows has errors in the Hypra page only
+    let Ok(items) = crate::lexer::lex(source, 0).and_then(crate::parser::parse) else { return vec![] };
+    let mut found = vec![];
+    walk(&items, &mut found);
+    debug_assert_eq!(found.len(), tags.len(), "{source}");
+    let mut places: Vec<_> = found.into_iter().zip(tags.iter().copied()).collect();
+    if let Some(Item::Element(page)) = items.first() {
+        for arg in &page.args {
+            let Some(key) = &arg.key else { continue };
+            let tag = settings.iter().find(|(name, _)| *name == key.name).map(|(_, tag)| *tag);
+            places.extend(tag.or(tags.first().copied()).map(|tag| ((key.pos.line, key.pos.col), tag)));
+        }
+    }
+    places.sort_by_key(|(at, _)| *at);
+    places
 }
 
 struct Writer<'n> {
     out: String,
+    /// The tags behind the page's settings, like `<title>`.
+    settings: Vec<(&'static str, Tag)>,
+    /// The tags behind the elements written, in order.
+    tags: Vec<Tag>,
     notes: &'n mut Vec<Note>,
 }
 
@@ -57,6 +97,8 @@ impl Writer<'_> {
     fn page(&mut self, mut doc: Document) {
         let mut head = Head::take(&mut doc);
         head.rest = self.cleaned(head.rest, false);
+        self.settings = std::mem::take(&mut head.tags);
+        self.tags.push(doc.html.tag);
         let mut args = vec![];
         match &head.title {
             Some(title) => args.push(format!("title: {}", quoted(title))),
@@ -94,6 +136,8 @@ impl Writer<'_> {
         }
         if !head.rest.is_empty() {
             self.line(1, "head {");
+            self.tags.push(doc.html.tag);
+            tags(&head.rest, &mut self.tags);
             self.items(&head.rest, 2, false);
             self.line(1, "}");
         }
@@ -101,8 +145,10 @@ impl Writer<'_> {
         let body = self.attributes(&doc.body, &spec, false);
         if !body.is_empty() {
             self.line(1, &format!("body({})", body.join(", ")));
+            self.tags.push(doc.body.tag);
         }
         let children = self.cleaned(doc.body.children, false);
+        tags(&children, &mut self.tags);
         self.items(&children, 1, false);
         self.line(0, "}");
     }
@@ -347,16 +393,28 @@ fn is_number(text: &str) -> bool {
     !digits.is_empty() && digits.len() < 10 && digits.chars().all(|c| c.is_ascii_digit())
 }
 
+/// The tags of the elements in `nodes`, in order.
+fn tags(nodes: &[Node], found: &mut Vec<Tag>) {
+    for node in nodes {
+        if let Node::Element(el) = node {
+            found.push(el.tag);
+            tags(&el.children, found);
+        }
+    }
+}
+
 /// What the head says about the page, as `page` takes it, and the tags that stay.
 struct Head {
     title: Option<String>,
     settings: Vec<(&'static str, String)>,
+    /// The tag of each setting and of the title.
+    tags: Vec<(&'static str, Tag)>,
     rest: Vec<Node>,
 }
 
 impl Head {
     fn take(doc: &mut Document) -> Head {
-        let mut head = Head { title: None, settings: vec![], rest: vec![] };
+        let mut head = Head { title: None, settings: vec![], tags: vec![], rest: vec![] };
         let mut nodes = std::mem::take(&mut doc.head);
         if !doc.whole {
             // a piece of a page has no head for a comment to be in
@@ -379,10 +437,12 @@ impl Head {
                     _ => String::new(),
                 };
                 head.title = Some(text);
+                head.tags.push(("title", el.tag));
             } else if let Some((name, value)) = setting(el)
                 && !head.settings.iter().any(|(n, _)| *n == name)
             {
                 head.settings.push((name, value));
+                head.tags.push((name, el.tag));
             }
         }
         head.settings

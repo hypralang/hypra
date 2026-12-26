@@ -63,8 +63,8 @@ const docs = [
   {
     slug: "from-html",
     file: "docs/from-html.md",
-    nav: "From HTML",
-    description: "Turn an HTML page into Hypra with hypra from-html, and see its mistakes: what stays the same, what changes and what to do next.",
+    nav: "HTML",
+    description: "Check HTML pages with hypra check, and turn them into Hypra with hypra from-html: what stays the same, what changes and what to do next.",
   },
   {
     slug: "agents",

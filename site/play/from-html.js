@@ -1,6 +1,7 @@
 // hypralang.dev/from-html/: an HTML page as Hypra, and what's wrong with it. The compiler runs in the browser, so the
 // HTML never leaves it.
 import { html } from "@codemirror/lang-html";
+import { setDiagnostics } from "@codemirror/lint";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { basicSetup } from "codemirror";
@@ -75,6 +76,8 @@ function convert() {
   }
   source = answer.source;
   show();
+  const marks = answer.diagnostics.map((d) => ({ ...range(d), severity: d.severity, message: `${d.code}: ${d.message}${d.help ? `\n${d.help}` : ""}` }));
+  input.dispatch(setDiagnostics(input.state, marks));
   const errors = answer.diagnostics.filter((d) => d.severity === "error").length;
   const warnings = answer.diagnostics.length - errors;
   status.textContent = `${count(errors, "error")}, ${count(warnings, "warning")}`;
@@ -97,12 +100,17 @@ function show() {
   );
 }
 
-/** Shows the place a message is about, in the Hypra page. */
+/** The tag a message is about. */
+function range(d) {
+  const line = input.state.doc.line(Math.min(Math.max(d.line, 1), input.state.doc.lines));
+  const from = Math.min(line.from + Math.max(d.col - 1, 0), line.to);
+  return { from, to: Math.min(from + d.len, line.to) };
+}
+
 function jump(d) {
-  const line = viewer.state.doc.line(Math.min(d.line, viewer.state.doc.lines));
-  const from = Math.min(line.from + d.col - 1, line.to);
-  viewer.dispatch({ selection: { anchor: from, head: Math.min(from + d.len, line.to) }, scrollIntoView: true });
-  viewer.focus();
+  const { from, to } = range(d);
+  input.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+  input.focus();
 }
 
 $("clear").addEventListener("click", () => {

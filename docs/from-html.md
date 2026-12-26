@@ -1,7 +1,29 @@
-# From HTML to Hypra
+# HTML and Hypra
 
-`hypra from-html` writes an HTML page as a Hypra page and lists the mistakes in it. To try it without installing
-anything, [paste a page in the browser](https://hypralang.dev/from-html/).
+Hypra's compiler also reads HTML. `hypra check` lists the mistakes in an HTML page, and `hypra from-html` turns the
+page into Hypra. To try both without installing anything, [paste a page in the browser](https://hypralang.dev/from-html/).
+
+## Check HTML
+
+```console
+$ npx hypra check index.html
+error[A11Y-001]: image has no alt text
+ --> index.html:8:3
+  |
+8 |   <img src="/hero.jpg">
+  |   ^^^^^^^^^^^^^^^^^^^^^
+  = help: add alt="..." that says what it shows, or alt="" if it only decorates
+  = docs: https://hypralang.dev/rules/a11y-001/
+
+1 error, 0 warnings
+```
+
+This works on any HTML, also what another tool built: `hypra check dist/*.html` in CI fails when a page has an error,
+and `--format json` writes the messages for other programs. It writes no files and changes nothing. It reads the
+page as text, so it doesn't see what scripts add or how the page looks; for that, use a tool that runs a browser, like
+[axe](https://github.com/dequelabs/axe-core).
+
+## Convert HTML
 
 ```console
 $ npx hypra from-html index.html
@@ -37,7 +59,7 @@ div(class: "card") {
 ```
 
 It takes several files, `--out dir` for another folder, and `-` to read from stdin and write to stdout. It never
-overwrites a `.hypra` file. The mistakes were in the page before, so finding some isn't a failure: the file is
+overwrites a `.hypra` file. The messages point into the new file, where you fix them. The mistakes were in the page before, so finding some isn't a failure: the file is
 written, and the exit code is 0. `hypra build` refuses the page until its errors are fixed.
 
 ## What stays the same

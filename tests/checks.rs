@@ -531,3 +531,18 @@ fn form_controls_written_by_hand_need_a_label() {
         assert_eq!(codes(&run(&format!("  {labelled}"))), Vec::<&str>::new(), "{labelled}");
     }
 }
+
+#[test]
+fn what_nobody_hears_needs_no_text() {
+    for quiet in [
+        "a(name: \"prices\")",
+        "a(id: \"prices\")",
+        "a(\"/x\", hidden: true)",
+        "button(hidden: true)",
+        "img(\"/a.svg\", aria-hidden: true)",
+        "p(id: \"x\") \"a\"\n  template { p(id: \"x\") \"b\" }",
+    ] {
+        assert_eq!(codes(&run(&format!("  {quiet}"))), Vec::<&str>::new(), "{quiet}");
+    }
+    assert_eq!(codes(&run("  a(\"/x\", id: \"prices\")")), ["A11Y-002"]);
+}

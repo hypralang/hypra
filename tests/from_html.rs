@@ -1,6 +1,6 @@
 //! `hypra from-html`: an HTML page as Hypra, with nothing lost and its mistakes still in it.
 
-use hypra::from_html::{Converted, convert};
+use hypra::from_html::{Converted, check, convert};
 use hypra::{compile_with, fmt, lexer, parser};
 use serde_json::json;
 
@@ -246,4 +246,33 @@ fn deep_nesting_is_flattened() {
         assert!(lexer::lex(&converted.source, 0).and_then(parser::parse).is_ok());
     };
     std::thread::Builder::new().stack_size(64 << 20).spawn(test).unwrap().join().unwrap();
+}
+
+#[test]
+fn a_check_points_at_the_tag_in_the_html() {
+    let html = "<html>\n<head><title>Trail running shoes</title>\n</head>\n<body>\n  <h1>é <a href=/x>Click here</a></h1>\n  \
+                <p>Hi <center><img\n src=a.jpg></center><input name=q>\n</body></html>";
+    let found: Vec<(String, usize, usize, usize)> =
+        check(html).diagnostics.into_iter().map(|d| (d.code, d.pos.line, d.pos.col, d.len)).collect();
+    let expected = [("SEO-001", 1, 1, 6), ("A11Y-007", 5, 9, 11), ("A11Y-001", 6, 17, 4), ("A11Y-015", 7, 21, 14)];
+    assert_eq!(found, expected.map(|(code, line, col, len)| (code.to_string(), line, col, len)));
+
+    // in HTML's words
+    let checked = check("<img src=a.jpg><b>");
+    assert!(checked.diagnostics[0].help.as_deref().unwrap().contains("alt=\"\""));
+    assert_eq!(checked.diagnostics.len(), 1, "a piece of a page has no title to miss");
+    assert_eq!(checked.notes.len(), 1);
+}
+
+#[test]
+fn a_message_about_minified_html_shows_what_is_around_the_tag() {
+    let html = format!("{}<img src=a.jpg>{}", "<p>word</p>".repeat(100), "<p>word</p>".repeat(100));
+    let d = &check(&html).diagnostics[0];
+    let shown = d.render("a.html", &html);
+    assert!(shown.contains("a.html:1:1101"), "{shown}");
+    let lines: Vec<&str> = shown.lines().collect();
+    let (code, caret) = (lines[3], lines[4]);
+    assert!(code.chars().count() < 140, "{shown}");
+    let at = caret.chars().position(|c| c == '^').unwrap();
+    assert!(code.chars().skip(at).collect::<String>().starts_with("<img src=a.jpg>"), "{shown}");
 }

@@ -18,9 +18,18 @@ pub struct Element {
     /// Each attribute once, in order; `None` when it's written without a value.
     pub attrs: Vec<(String, Option<String>)>,
     pub children: Vec<Node>,
-    line: usize,
+    /// Where its opening tag is in the HTML.
+    pub tag: Tag,
     /// Its closing tag came while a block in it was open, so it ends with that block.
     ends: bool,
+}
+
+/// An opening tag's place in the HTML: its line and column, and its length on that line.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Tag {
+    pub line: usize,
+    pub col: usize,
+    pub len: usize,
 }
 
 impl Element {
@@ -70,11 +79,16 @@ pub fn parse(source: &str, notes: &mut Vec<Note>) -> Document {
     let mut builder =
         Builder { doc: Document::default(), open: vec![], in_body: false, in_head: false, too_deep: false, notes };
     let mut rest = source;
-    let mut line = 1;
+    let (mut line, mut col) = (1, 1);
     while !rest.is_empty() {
         let before = rest;
-        rest = builder.next(rest, line);
-        line += before[..before.len() - rest.len()].matches('\n').count();
+        rest = builder.next(rest, line, col);
+        let read = &before[..before.len() - rest.len()];
+        line += read.matches('\n').count();
+        col = match read.rsplit_once('\n') {
+            Some((_, last)) => last.chars().count() + 1,
+            None => col + read.chars().count(),
+        };
     }
     while !builder.open.is_empty() {
         builder.close_last(true);
@@ -98,7 +112,7 @@ impl Builder<'_> {
     }
 
     /// Reads one tag, comment or run of text at the start of `rest` and returns what follows it.
-    fn next<'t>(&mut self, rest: &'t str, line: usize) -> &'t str {
+    fn next<'t>(&mut self, rest: &'t str, line: usize, col: usize) -> &'t str {
         let Some(tag) = rest.strip_prefix('<') else {
             let end = rest.find('<').unwrap_or(rest.len());
             self.text(&decoded(&rest[..end], false));
@@ -143,7 +157,9 @@ impl Builder<'_> {
         let foreign = self.is_foreign();
         let name = if foreign && !html::is_foreign(&lower) { uncapitalized(written) } else { lower };
         let text_only = TEXT_ONLY.contains(&name.as_str()) && !(foreign && name == "title");
-        let mut el = Element { name, attrs: vec![], children: vec![], line, ends: false };
+        let written_tag = &rest[..rest.len() - after.len()];
+        let len = written_tag.lines().next().unwrap_or_default().chars().count();
+        let mut el = Element { name, attrs: vec![], children: vec![], tag: Tag { line, col, len }, ends: false };
         for (key, value) in attrs {
             let key = if foreign || html::is_foreign(&el.name) { key } else { key.to_ascii_lowercase() };
             match el.attrs.iter().any(|(k, _)| *k == key) {
@@ -220,6 +236,9 @@ impl Builder<'_> {
                 "body" => &mut self.doc.body,
                 _ => return,
             };
+            if target.tag.line == 0 {
+                target.tag = el.tag;
+            }
             for (key, value) in el.attrs {
                 if !target.attrs.iter().any(|(k, _)| *k == key) {
                     target.attrs.push((key, value));
@@ -233,11 +252,11 @@ impl Builder<'_> {
         }
         self.end_implied(name);
         if name == "form" && self.open.iter().any(|e| e.name == "form") {
-            self.note(el.line, "a form inside a form isn't possible; browsers leave its tag out".into());
+            self.note(el.tag.line, "a form inside a form isn't possible; browsers leave its tag out".into());
             return;
         }
         if name == "a" && self.within("a", &[]) {
-            self.note(el.line, "a link inside a link isn't possible; browsers end the first one here".into());
+            self.note(el.tag.line, "a link inside a link isn't possible; browsers end the first one here".into());
             self.close_to("a");
         }
         if complete {
@@ -246,7 +265,7 @@ impl Builder<'_> {
         if self.open.len() >= MAX_DEPTH {
             if !std::mem::replace(&mut self.too_deep, true) {
                 self.note(
-                    el.line,
+                    el.tag.line,
                     format!("elements are nested more than {MAX_DEPTH} levels deep, so the rest is flat"),
                 );
             }
@@ -337,7 +356,7 @@ impl Builder<'_> {
         let el = self.open.pop()?;
         let name = el.name.clone();
         if forgotten && !OPTIONAL_END.contains(&name.as_str()) {
-            self.note(el.line, format!("`<{name}>` is never closed"));
+            self.note(el.tag.line, format!("`<{name}>` is never closed"));
         }
         self.add(Node::Element(el));
         while let Some(el) = self.open.pop_if(|e| e.ends) {

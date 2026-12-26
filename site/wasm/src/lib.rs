@@ -65,17 +65,19 @@ pub extern "C" fn format() -> usize {
     })
 }
 
-/// `{"html": "..."}` → the page as Hypra, what had to change, and what the compiler says about it.
+/// `{"html": "..."}` → the page as Hypra, what had to change, and the mistakes in the HTML.
 #[unsafe(no_mangle)]
 pub extern "C" fn from_html() -> usize {
     answer(|request| {
-        let converted = hypra::from_html::convert(request["html"].as_str().unwrap_or_default());
-        let compiled = hypra::compile_with("page.hypra", &json!({}), &|_| Ok(converted.source.clone()));
+        let html = request["html"].as_str().unwrap_or_default();
+        let sources = [Source { path: "your page".into(), text: html.into() }];
+        let converted = hypra::from_html::convert(html);
+        let checked = hypra::from_html::check(html);
         let notes = converted.notes.iter().map(|n| json!({ "line": n.line, "message": n.message }));
         json!({
             "source": converted.source,
             "notes": notes.collect::<Json>(),
-            "diagnostics": messages(&compiled.diagnostics, &compiled.sources),
+            "diagnostics": messages(&checked.diagnostics, &sources),
         })
     })
 }

@@ -274,7 +274,11 @@ impl<'a> Checker<'a> {
             }
             // a link's text can be its content, as long as something in it names the link
             TextRule::Required(code, message, help)
-                if if e.name == "a" { !has_name(e) } else { e.value.is_none() && e.children.is_empty() } =>
+                if if e.name == "a" {
+                    !has_name(e) && !e.flag("hidden") && !is_anchor(e)
+                } else {
+                    e.value.is_none() && e.children.is_empty()
+                } =>
             {
                 self.report(Diagnostic::error(code, message, e.pos, len).help(help));
             }
@@ -309,7 +313,7 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            "button" if !has_name(e) => {
+            "button" if !has_name(e) && !e.flag("hidden") => {
                 self.report(
                     Diagnostic::error("A11Y-005", "button has no text", e.pos, len)
                         .help("button \"Send\", or aria-label: \"...\" for an icon button"),
@@ -759,7 +763,8 @@ impl<'a> Checker<'a> {
         // the page as it renders: layout, page content in its slot, components expanded
         let mut outline = Outline::default();
         let allowed = self.allowed.clone();
-        let mut walk = Walk { slots: vec![], components: vec![], allowed, in_loop: false, branches: vec![] };
+        let mut walk =
+            Walk { slots: vec![], components: vec![], allowed, in_loop: false, branches: vec![], templates: 0 };
         match chain.split_last() {
             Some((outermost, inner)) => {
                 walk.slots.push(&e.children);
@@ -823,13 +828,16 @@ impl<'a> Checker<'a> {
                         let allowed = walk.allowed.clone();
                         out.headings.push(Heading { level, pos: e.pos, allowed, place: place.clone() });
                     }
-                    if let Some(id) = e.arg("id")
+                    // a template's content is a document of its own
+                    if let Some(id) = e.arg("id").filter(|_| walk.templates == 0)
                         && let Some(text) = static_text(id)
                     {
                         let allowed = walk.allowed.clone();
                         out.ids.push(IdUse { id: text.to_string(), pos: id.pos, len: id.len, allowed, place });
                     }
+                    walk.templates += usize::from(e.name == "template");
                     self.outline(&e.children, walk, out);
+                    walk.templates -= usize::from(e.name == "template");
                 }
                 Item::For(f) => {
                     let was = std::mem::replace(&mut walk.in_loop, true);
@@ -1033,7 +1041,8 @@ impl<'a> Checker<'a> {
     }
 
     fn image(&mut self, e: &Element) {
-        if e.flag("decorative") {
+        // screen readers leave these out
+        if e.flag("decorative") || e.flag("hidden") || e.flag("aria-hidden") {
             return;
         }
         let Some(alt) = e.arg("alt") else {
@@ -1380,6 +1389,8 @@ struct Walk<'a> {
     in_loop: bool,
     /// The enclosing `if`s and which branch the walk is in.
     branches: Vec<(usize, bool)>,
+    /// How many HTML `template`s the walk is in.
+    templates: usize,
 }
 
 struct Heading {
@@ -1477,6 +1488,11 @@ fn has_name(e: &Element) -> bool {
             Item::Element(c) => has_name(c),
             _ => true,
         })
+}
+
+/// A place links jump to, not a link: `a(name: "prices")`.
+fn is_anchor(e: &Element) -> bool {
+    e.main_or("href").is_none() && (e.arg("name").is_some() || e.arg("id").is_some())
 }
 
 /// Elements that tell the links in them apart: a list item, a table row or cell, a description, or an article or

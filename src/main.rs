@@ -13,6 +13,7 @@ const USAGE: &str = "usage:
   hypra build <path>... --target js [--out dir]             JavaScript modules for the hypra npm package
   hypra check <path>... [--format json]                     checks files, or every .hypra file in a folder
   hypra check <file.hypra> --data data.json                 also checks the data
+  hypra check <page.html>... [--format json]                checks HTML pages
   hypra from-html <page.html>... [--out dir]                writes HTML pages as Hypra and checks them
   hypra from-html -                                         the same from stdin to stdout
   hypra fmt [--check] <path>...                             formats files; --check lists those that need it
@@ -82,6 +83,12 @@ fn run() -> ExitCode {
         eprintln!("two pages build to {}; build them into different --out folders", out_dir.join(twice).display());
         return ExitCode::from(2);
     }
+    if (cmd == "build" || data_path.is_some())
+        && let Some(html) = inputs.iter().find(|i| is_html(&i.file))
+    {
+        eprintln!("{} is HTML; `hypra from-html` turns it into Hypra, and `hypra check` checks it", html.file);
+        return ExitCode::from(2);
+    }
     if data_path.is_some() && (inputs.len() != 1 || Path::new(&paths[0]).is_dir()) {
         eprintln!("--data is the data of one page, so give one file");
         return ExitCode::from(2);
@@ -104,6 +111,29 @@ fn run() -> ExitCode {
     let mut all: Vec<Json> = vec![];
     let (mut errors, mut warnings) = (0, 0);
     for Input { file, out } in &inputs {
+        if cmd == "check" && is_html(file) {
+            let html = match fs::read(file) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(e) => {
+                    eprintln!("can't read {file}: {e}");
+                    return ExitCode::from(2);
+                }
+            };
+            let checked = hypra::from_html::check(&html);
+            let sources = [Source { path: file.clone(), text: html }];
+            report(&checked.diagnostics, &sources, file, json_format, &mut all);
+            for note in &checked.notes {
+                if json_format {
+                    all.push(json!({ "severity": "note", "message": note.message, "file": file, "line": note.line }));
+                } else {
+                    eprintln!("note: {}\n --> {file}:{}\n", note.message, note.line);
+                }
+            }
+            let found = checked.diagnostics.iter().filter(|d| d.is_error()).count();
+            errors += found;
+            warnings += checked.diagnostics.len() - found;
+            continue;
+        }
         let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("page").to_string();
         let (diagnostics, sources, files): Built = match target {
             // without data there's nothing to render, so check everything else
@@ -319,6 +349,10 @@ fn report_site(site: &Site) {
     }
     let warnings = site.messages.len() - site.errors();
     eprintln!("{}, {}, {}", plural(site.pages, "page"), plural(site.errors(), "error"), plural(warnings, "warning"));
+}
+
+fn is_html(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
 }
 
 /// A file to check or build, and the folder under `--out` its files go to.
