@@ -3,7 +3,7 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
-## Unreleased
+## 0.8.0
 
 - `hypra from-html old-site --out new-site` turns a whole folder of HTML pages into a Hypra site: what the pages share
   becomes a layout, links get their new addresses, and the other files go to `public/`. See
