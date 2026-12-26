@@ -487,7 +487,20 @@ impl<'a> Lowerer<'a> {
     }
 
     fn items(&mut self, items: &'a [Item], depth: usize) {
-        for item in items {
+        let mut rest = items;
+        while let Some((item, after)) = rest.split_first() {
+            // a line of text next to a block, like the text before a list in a list item, stays one line
+            let run = rest.iter().position(|i| !is_inline_item(i)).unwrap_or(rest.len());
+            let line = &rest[..run];
+            if run > 1 && line.iter().any(|i| matches!(i, Item::Text(_))) {
+                rest = &rest[run..];
+                let html = self.inline_html_items(line);
+                self.html_line(depth, html);
+                let md = self.inline_md_items(line);
+                self.md_block(md);
+                continue;
+            }
+            rest = after;
             match item {
                 Item::Element(el) => self.element(el, depth),
                 Item::Text(v) => {

@@ -3,6 +3,14 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
+## Unreleased
+
+- `hypra from-html index.html` writes an HTML page as Hypra and lists its mistakes: missing alt text, inputs without
+  a label, tags that are never closed. It also runs in the browser, on [Check your HTML](https://hypralang.dev/from-html/).
+  See [From HTML to Hypra](docs/from-html.md)
+- Text next to a block stays on one line: `li { "See " a("/faq") "the FAQ" "." ul { ... } }` no longer writes a space
+  before the full stop
+
 ## 0.6.0
 
 - Whole sites without a server or JavaScript: `hypra new my-site` starts one, `hypra dev` previews it and reloads the

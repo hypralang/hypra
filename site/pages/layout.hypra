@@ -37,6 +37,7 @@ layout Site(lang: "en", title_suffix: " · Hypra", site_name: "Hypra", image: "h
       p "Hypra is free software, MIT or Apache-2.0. This site is written in Hypra."
       p(class: "flex gap-5") {
         a("/rules/") "Rules"
+        a("/from-html/") "Check your HTML"
         a("/llms.txt") "llms.txt"
         a("/docs/security/") "Security"
         a("https://github.com/hypralang/hypra") "Source"

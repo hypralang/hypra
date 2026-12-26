@@ -2,65 +2,19 @@
 // the compiler makes of them. build.mjs bundles this with esbuild and puts the examples in EXAMPLES.
 import { indentWithTab } from "@codemirror/commands";
 import { json } from "@codemirror/lang-json";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { setDiagnostics } from "@codemirror/lint";
 import { EditorState } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
+import { call } from "./compiler.js";
 import { hypra } from "./hypra-lang.js";
+import { looks } from "./look.js";
+import { encode, decode } from "./link.js";
+import { count, escape, list } from "./messages.js";
 
 /* global EXAMPLES */
 const examples = EXAMPLES;
 const $ = (id) => document.getElementById(id);
-
-// --- the compiler: requests and answers are JSON in the module's memory (site/wasm/src/lib.rs)
-
-const module = await WebAssembly.compileStreaming(fetch("/play/hypra.wasm"));
-let compiler = await WebAssembly.instantiate(module);
-
-function call(fn, request) {
-  const bytes = new TextEncoder().encode(JSON.stringify(request));
-  try {
-    // `input` can grow the memory, so the buffer is looked up after it
-    const ptr = compiler.exports.input(bytes.length);
-    new Uint8Array(compiler.exports.memory.buffer, ptr, bytes.length).set(bytes);
-    const len = compiler.exports[fn]();
-    return JSON.parse(new TextDecoder().decode(new Uint8Array(compiler.exports.memory.buffer, compiler.exports.output(), len)));
-  } catch (error) {
-    // a crash leaves the module unusable: start a new one for the next try
-    compiler = new WebAssembly.Instance(module);
-    return { ok: false, crashed: String(error), diagnostics: [] };
-  }
-}
-
-// --- colors for the code, from the site's stylesheet, so they follow dark mode
-
-const highlight = HighlightStyle.define([
-  { tag: [t.keyword, t.operator], color: "var(--hl-keyword)" },
-  { tag: [t.string, t.special(t.string)], color: "var(--hl-string)" },
-  { tag: [t.tagName, t.heading], color: "var(--hl-tag)", fontWeight: "600" },
-  { tag: [t.attributeName, t.propertyName], color: "var(--hl-attribute)" },
-  { tag: [t.typeName, t.className], color: "var(--hl-type)" },
-  { tag: [t.number, t.bool, t.atom], color: "var(--hl-number)" },
-  { tag: [t.special(t.variableName), t.escape], color: "var(--hl-variable)" },
-  { tag: [t.comment, t.meta, t.processingInstruction], color: "var(--hl-comment)", fontStyle: "italic" },
-  { tag: [t.link, t.url], color: "var(--hl-string)", textDecoration: "underline" },
-  { tag: t.strong, fontWeight: "700" },
-  { tag: t.emphasis, fontStyle: "italic" },
-]);
-const theme = EditorView.theme({
-  "&": { height: "100%", fontSize: "14px", backgroundColor: "var(--color-code)", color: "var(--color-ink)" },
-  ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "1.6" },
-  ".cm-gutters": { backgroundColor: "var(--color-code)", color: "var(--color-mute)", border: "none" },
-  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "color-mix(in srgb, var(--color-ink) 5%, transparent)" },
-  ".cm-content": { caretColor: "var(--color-ink)" },
-  "&.cm-focused .cm-cursor": { borderLeftColor: "var(--color-ink)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
-    backgroundColor: "color-mix(in srgb, var(--color-pass) 25%, transparent) !important",
-  },
-});
-const looks = [theme, syntaxHighlighting(highlight)];
 
 // --- the files: the page first, then the files it imports, then the data
 
@@ -202,9 +156,8 @@ function compile() {
 
 /** The messages, the status line, the marks in the editor and the outputs, for the last compile. */
 function report() {
-  const list = last.diagnostics;
-  const errors = list.filter((d) => d.severity === "error").length;
-  const warnings = list.length - errors;
+  const errors = last.diagnostics.filter((d) => d.severity === "error").length;
+  const warnings = last.diagnostics.length - errors;
   const status = $("status");
   if (last.crashed) {
     status.textContent = "The compiler crashed on this page";
@@ -213,7 +166,6 @@ function report() {
     status.textContent = "data.json isn't valid JSON";
     status.dataset.state = "fail";
   } else {
-    const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     status.textContent = `${count(errors, "error")}, ${count(warnings, "warning")} · ${last.ms < 1 ? "<1" : Math.round(last.ms)} ms`;
     status.dataset.state = errors ? "fail" : warnings ? "warn" : "pass";
   }
@@ -222,8 +174,6 @@ function report() {
   tabs();
   output();
 }
-
-const escape = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** Each message as `hypra check` prints it; its location jumps to the place in the editor. */
 function messages() {
@@ -240,25 +190,7 @@ function messages() {
     box.innerHTML = `<pre><code><span class="h">No problems: the compiler wrote every output.</span></code></pre>`;
     return;
   }
-  const pre = document.createElement("pre");
-  const code = document.createElement("code");
-  for (const d of last.diagnostics) {
-    const lines = escape(d.text.trimEnd()).split("\n").map((line) => {
-      if (/^error\[/.test(line)) return `<span class="e">${line}</span>`;
-      if (/^warning\[/.test(line)) return `<span class="w">${line}</span>`;
-      if (/^\s*= help/.test(line)) return `<span class="h">${line}</span>`;
-      if (/^\s*= docs/.test(line)) return `<span class="m">${line.replace(/https:\S+/, (url) => `<a href="${url}">${url}</a>`)}</span>`;
-      if (/^\s*--&gt;/.test(line)) return `<button type="button" class="jump">${line}</button>`;
-      if (/^\s*(\||\d+ \|)/.test(line)) return `<span class="m">${line}</span>`;
-      return line;
-    });
-    const item = document.createElement("div");
-    item.innerHTML = `${lines.join("\n")}\n\n`;
-    item.querySelector(".jump")?.addEventListener("click", () => jump(d));
-    code.append(item);
-  }
-  pre.append(code);
-  box.replaceChildren(pre);
+  box.replaceChildren(list(last.diagnostics, jump));
 }
 
 /** Where a message points, in the file it's about. */
@@ -280,12 +212,12 @@ function jump(d) {
 /** The messages about the open file, underlined in the editor. */
 function marks() {
   const name = docs[current].name;
-  const list = (last.diagnostics ?? []).filter((d) => d.file === name).map((d) => ({
+  const found = (last.diagnostics ?? []).filter((d) => d.file === name).map((d) => ({
     ...range(d, editor.state),
     severity: d.severity,
     message: `${d.code}: ${d.message}${d.help ? `\n${d.help}` : ""}`,
   }));
-  editor.dispatch(setDiagnostics(editor.state, list));
+  editor.dispatch(setDiagnostics(editor.state, found));
 }
 
 // --- the outputs
@@ -375,19 +307,6 @@ function replace(text) {
 }
 
 $("format").addEventListener("click", format);
-
-// a shared playground is its files and data in the address, compressed: hypralang.dev/play/#code=...
-async function encode(value) {
-  const stream = new Blob([JSON.stringify(value)]).stream().pipeThrough(new CompressionStream("deflate-raw"));
-  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-async function decode(text) {
-  const bytes = Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-  return JSON.parse(await new Response(stream).text());
-}
 
 let saving = 0;
 function remember(files, data) {

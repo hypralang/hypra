@@ -719,3 +719,9 @@ fn lists_can_be_written_in_the_page() {
     let result = compile(&page("  props(u: U)\n  for x in [u.a] { p \"{x}\" }"), &json!({ "u": { "a": 1 } }), "p");
     assert_eq!(codes(&result.diagnostics), ["ATTR-003"]);
 }
+
+#[test]
+fn a_line_of_text_next_to_a_block_gets_no_extra_spaces() {
+    let html = html("  h1 \"T\"\n  ul { li { \"See \" a(\"/faq\") \"the FAQ\" \".\" ul { li \"x\" } } }", json!({}));
+    assert!(html.contains("See <a href=\"/faq\">the FAQ</a>.\n"), "{html}");
+}

@@ -48,6 +48,8 @@ in HTML, then write it like this:
 - `<style>…</style>`, `<script>…</script>` → `style """ … """`, `script """ … """`
 - `<!-- comment -->` → `// comment`
 
+`hypra from-html page.html` writes a whole page this way.
+
 What changes is what HTML leaves to you: lists come from data with `for` instead of being copied, a header and
 footer shared by every page go in a `layout`, a piece used more than once becomes a `component`, and forms use
 `field`, which writes the label and the input together. The compiler then checks what browsers forgive:

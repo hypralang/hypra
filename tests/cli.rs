@@ -128,3 +128,24 @@ fn fmt_reads_stdin_for_editors() {
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout), "p(class: \"x\") { b \"y\" }\n");
 }
+
+#[test]
+fn from_html_writes_the_page_once_and_reports_its_mistakes() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-from-html");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (page, out) = (dir.join("a.html"), dir.join("out"));
+    std::fs::write(&page, "<title>A</title><h1>A</h1>\n<img src=/a.jpg></b>").unwrap();
+    let args = ["from-html", page.to_str().unwrap(), "--out", out.to_str().unwrap()];
+    let (code, stderr) = hypra(&args);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stderr.contains("error[A11Y-001]") && stderr.contains("a.html:2"), "{stderr}");
+    assert!(std::fs::read_to_string(out.join("a.hypra")).unwrap().contains("img(\"/a.jpg\")"));
+
+    let (code, stderr) = hypra(&args);
+    assert_eq!(code, 2);
+    assert!(stderr.contains("already exists"), "{stderr}");
+    assert_eq!(hypra(&["from-html"]).0, 2);
+    assert_eq!(hypra(&["from-html", "--out"]).0, 2);
+    assert_eq!(hypra(&["from-html", "missing.html"]).0, 2);
+}

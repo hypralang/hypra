@@ -13,6 +13,8 @@ const USAGE: &str = "usage:
   hypra build <path>... --target js [--out dir]             JavaScript modules for the hypra npm package
   hypra check <path>... [--format json]                     checks files, or every .hypra file in a folder
   hypra check <file.hypra> --data data.json                 also checks the data
+  hypra from-html <page.html>... [--out dir]                writes HTML pages as Hypra and checks them
+  hypra from-html -                                         the same from stdin to stdout
   hypra fmt [--check] <path>...                             formats files; --check lists those that need it
   hypra fmt -                                               formats stdin to stdout, for editors
   hypra lsp                                                 a language server for editors, over stdin and stdout
@@ -51,6 +53,7 @@ fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "fmt" => return format_files(rest),
+        "from-html" => return from_html(rest),
         "new" => return new_site(rest),
         "dev" | "site" => return whole_site(cmd == "dev", rest),
         "lsp" if rest.is_empty() => return ExitCode::from(hypra::lsp::run() as u8),
@@ -147,6 +150,88 @@ fn run() -> ExitCode {
         eprintln!("{files}{}, {}", plural(errors, "error"), plural(warnings, "warning"));
     }
     if errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
+/// `hypra from-html index.html`: writes index.hypra next to it, or into `--out`, and reports what's wrong with the
+/// page. The mistakes were in the HTML, so finding some isn't a failure.
+fn from_html(args: &[String]) -> ExitCode {
+    let (mut files, mut out) = (vec![], None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--out" {
+            out = it.next().filter(|v| !v.starts_with("--"));
+            if out.is_none() {
+                eprintln!("--out needs a value\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        } else if arg.starts_with('-') && arg != "-" {
+            eprintln!("unknown argument `{arg}`\n{USAGE}");
+            return ExitCode::from(2);
+        } else {
+            files.push(arg.as_str());
+        }
+    }
+    let stdin = files == ["-"];
+    if files.is_empty() || (!stdin && files.contains(&"-")) || (stdin && out.is_some()) {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let (mut errors, mut warnings) = (0, 0);
+    let mut written = std::collections::HashSet::new();
+    for file in &files {
+        let bytes = if stdin {
+            let mut bytes = vec![];
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes).map(|_| bytes)
+        } else {
+            fs::read(file)
+        };
+        let html = match bytes {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(e) => {
+                eprintln!("can't read {file}: {e}");
+                return ExitCode::from(2);
+            }
+        };
+        let converted = hypra::from_html::convert(&html);
+        let mut path = Path::new(file).with_extension("hypra");
+        if stdin {
+            path = PathBuf::from("page.hypra");
+            print!("{}", converted.source);
+        } else {
+            if let Some(out) = out {
+                path = Path::new(out).join(path.file_name().unwrap_or_default());
+            }
+            // someone may have worked on it since
+            if path.exists() {
+                let problem = if written.contains(&path) { "is written by another page too" } else { "already exists" };
+                eprintln!("{} {problem}; remove it, or give --out another folder", path.display());
+                return ExitCode::from(2);
+            }
+            let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+            let saved = folder.map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&path, &converted.source));
+            if let Err(e) = saved {
+                eprintln!("can't write {}: {e}", path.display());
+                return ExitCode::from(2);
+            }
+            written.insert(path.clone());
+            eprintln!("✔ {}", path.display());
+        }
+        for note in &converted.notes {
+            let line = if note.line > 0 { format!(":{}", note.line) } else { String::new() };
+            eprintln!("note: {}\n --> {}{line}", note.message, if stdin { "stdin" } else { file });
+        }
+        if !converted.notes.is_empty() {
+            eprintln!();
+        }
+        let name = path.to_string_lossy();
+        let result = hypra::compile_with(&name, &json!({}), &|_| Ok(converted.source.clone()));
+        report(&result.diagnostics, &result.sources, &name, false, &mut vec![]);
+        let found = result.diagnostics.iter().filter(|d| d.is_error()).count();
+        errors += found;
+        warnings += result.diagnostics.len() - found;
+    }
+    eprintln!("{}, {}", plural(errors, "error"), plural(warnings, "warning"));
+    ExitCode::SUCCESS
 }
 
 /// `hypra new my-site`.

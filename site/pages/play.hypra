@@ -57,6 +57,8 @@ page(layout: Site, title: "Playground", canonical: "https://hypralang.dev/play/"
     p(class: "mt-6 text-[15px] text-ink-2") {
       "The preview uses a plain stylesheet and doesn't run scripts. To use Hypra in a project, "
       a("/#install") "install the compiler"
+      "; to start from a page you have, "
+      a("/from-html/") "paste its HTML"
       "; the "
       a("/docs/") "language reference"
       " has everything a page can contain."
