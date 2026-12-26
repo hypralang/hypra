@@ -3,6 +3,24 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
+## 0.8.1
+
+Every rule was compared with axe-core on 50 real pages.
+
+- Five new warnings: Tab stops at something hidden from screen readers (`A11Y-016`), a list with something other than
+  items (`A11Y-017`), a heading without text (`A11Y-018`), a misspelled ARIA attribute or role (`A11Y-019`), and a
+  button in a link or the other way round (`A11Y-020`)
+- Names that say nothing no longer count: `aria-label: ""`, text in an `aria-hidden` element, and a `label` without
+  text
+- Image buttons, image map areas and `input(type: "button")` need text too, a `track` with chapters isn't captions,
+  and `audio(autoplay: true)` is reported like video
+- `hypra check index.html` says when a page has no `lang`
+- No more messages about what nobody reads: links, buttons, images, iframes and headings that are hidden, titles and
+  descriptions of `noindex` pages, and `id`s in an SVG drawing
+- No more messages about forms a script works with, submit buttons outside their form, images with only a `srcset` or
+  `data-src`, `More` links whose `title` says the rest, and links in a sentence that share their text
+- An `id` that is used ten times is reported once
+
 ## 0.8.0
 
 - `hypra from-html old-site --out new-site` turns a whole folder of HTML pages into a Hypra site: what the pages share

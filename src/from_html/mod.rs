@@ -31,6 +31,8 @@ pub struct Converted {
     pub notes: Vec<Note>,
     /// Has a doctype, `<html>`, `<head>`, `<body>` or `<title>`, so it isn't a piece of a page.
     pub whole: bool,
+    /// Its `<html>` says the language.
+    pub has_lang: bool,
     /// Where things in the source come from: their line and column there, in order, and the tag in the HTML.
     places: Vec<((usize, usize), Tag)>,
 }
@@ -53,13 +55,14 @@ pub fn convert_with(source: &str, options: Options) -> Converted {
     let mut notes = vec![];
     let doc = parse(source.trim_start_matches('\u{feff}'), &mut notes);
     let whole = doc.whole;
+    let has_lang = doc.html.attr("lang").is_some_and(|lang| !lang.trim().is_empty());
     let mut writer = Writer::new(&mut notes, options);
     let page = writer.prepare(doc);
     writer.write(&page, "page", None);
     let Writer { out, tags, .. } = writer;
     notes.sort_by_key(|n| n.line);
     let places = places(&out, &page.tags, &tags);
-    Converted { source: out, notes, whole, places }
+    Converted { source: out, notes, whole, has_lang, places }
 }
 
 /// A page read from HTML, ready to be written.

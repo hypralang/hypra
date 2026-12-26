@@ -504,6 +504,11 @@ Errors stop the build; warnings don't. `allow("CODE") "reason"` turns one off fo
 | [`A11Y-013`](rules/A11Y-013.md) | links with the same text go to different places (warning) |
 | [`A11Y-014`](rules/A11Y-014.md) | click handler on an element that isn't a control |
 | [`A11Y-015`](rules/A11Y-015.md) | form control has no label |
+| [`A11Y-016`](rules/A11Y-016.md) | hidden, but Tab stops at it (warning) |
+| [`A11Y-017`](rules/A11Y-017.md) | list and items don't match (warning) |
+| [`A11Y-018`](rules/A11Y-018.md) | heading has no text (warning) |
+| [`A11Y-019`](rules/A11Y-019.md) | ARIA attribute or role that doesn't exist (warning) |
+| [`A11Y-020`](rules/A11Y-020.md) | control inside a link or button (warning) |
 | [`ALLOW-001`](rules/ALLOW-001.md) | allow has no reason |
 | [`ALLOW-002`](rules/ALLOW-002.md) | allow has no rule code |
 | [`ALLOW-003`](rules/ALLOW-003.md) | allow names an unknown rule (warning) |

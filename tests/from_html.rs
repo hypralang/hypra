@@ -254,7 +254,13 @@ fn a_check_points_at_the_tag_in_the_html() {
                 <p>Hi <center><img\n src=a.jpg></center><input name=q>\n</body></html>";
     let found: Vec<(String, usize, usize, usize)> =
         check(html).diagnostics.into_iter().map(|d| (d.code, d.pos.line, d.pos.col, d.len)).collect();
-    let expected = [("SEO-001", 1, 1, 6), ("A11Y-007", 5, 9, 11), ("A11Y-001", 6, 17, 4), ("A11Y-015", 7, 21, 14)];
+    let expected = [
+        ("SEO-001", 1, 1, 6),
+        ("SEM-013", 1, 1, 6),
+        ("A11Y-007", 5, 9, 11),
+        ("A11Y-001", 6, 17, 4),
+        ("A11Y-015", 7, 21, 14),
+    ];
     assert_eq!(found, expected.map(|(code, line, col, len)| (code.to_string(), line, col, len)));
 
     // in HTML's words
