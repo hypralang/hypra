@@ -175,9 +175,10 @@ pub fn check(site: &Site, entries: &[Entry], origin: Option<&str>) -> Vec<Messag
                     None => format!("`{target}` isn't in the site"),
                     Some(file) => {
                         let part = decoded(fragment);
-                        // `#top` is the top of any page, and `#:~:text=` finds text
+                        // `#top` is the top of any page, `#:~:text=` finds text, and `#code=...` is read by a script
                         let known = part.is_empty()
                             || part == "top"
+                            || part.contains('=')
                             || part.starts_with(":~:")
                             || ids.get(file.as_str()).is_none_or(|ids| ids.contains(part.as_str()));
                         if known {

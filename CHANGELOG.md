@@ -3,6 +3,17 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
+## Unreleased
+
+- `hypra from-html old-site --out new-site` turns a whole folder of HTML pages into a Hypra site: what the pages share
+  becomes a layout, links get their new addresses, and the other files go to `public/`. See
+  [Convert a whole site](docs/from-html.md#convert-a-whole-site)
+- `hypra from-html --fields` writes a label and its input as one `field`, where nothing gets lost
+- `hypra from-html` keeps scripts and styles to the byte in pages whose security policy lists their hashes; before, a
+  browser could block them
+- A `pre` or `textarea` whose text starts with an empty line keeps it
+- `hypra site` no longer warns about links like `/play/#code=...`, whose last part is for a script
+
 ## 0.7.0
 
 - `hypra check index.html` checks HTML pages: every message points at the tag and says how to fix it in HTML

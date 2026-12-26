@@ -14,7 +14,8 @@ const USAGE: &str = "usage:
   hypra check <path>... [--format json]                     checks files, or every .hypra file in a folder
   hypra check <file.hypra> --data data.json                 also checks the data
   hypra check <page.html>... [--format json]                checks HTML pages
-  hypra from-html <page.html>... [--out dir]                writes HTML pages as Hypra and checks them
+  hypra from-html <page.html>... [--out dir] [--fields]     writes HTML pages as Hypra and checks them
+  hypra from-html <folder> --out <new-site> [--fields]      turns a site of HTML pages into a Hypra site
   hypra from-html -                                         the same from stdin to stdout
   hypra fmt [--check] <path>...                             formats files; --check lists those that need it
   hypra fmt -                                               formats stdin to stdout, for editors
@@ -180,9 +181,12 @@ fn run() -> ExitCode {
 /// page. The mistakes were in the HTML, so finding some isn't a failure.
 fn from_html(args: &[String]) -> ExitCode {
     let (mut files, mut out) = (vec![], None);
+    let mut options = hypra::from_html::Options::default();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
-        if arg == "--out" {
+        if arg == "--fields" {
+            options.fields = true;
+        } else if arg == "--out" {
             out = it.next().filter(|v| !v.starts_with("--"));
             if out.is_none() {
                 eprintln!("--out needs a value\n{USAGE}");
@@ -199,6 +203,13 @@ fn from_html(args: &[String]) -> ExitCode {
     if files.is_empty() || (!stdin && files.contains(&"-")) || (stdin && out.is_some()) {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
+    }
+    if files.iter().any(|f| Path::new(f).is_dir()) {
+        let ([folder], Some(out)) = (files.as_slice(), out) else {
+            eprintln!("a folder is converted by itself, into a new one: hypra from-html old-site --out new-site");
+            return ExitCode::from(2);
+        };
+        return from_html_site(Path::new(folder), Path::new(out), options);
     }
     let target = |file: &str| {
         let path = Path::new(file).with_extension("hypra");
@@ -218,7 +229,7 @@ fn from_html(args: &[String]) -> ExitCode {
             fs::read(file)
         };
         let Some(html) = html_text(file, html) else { return ExitCode::from(2) };
-        let converted = hypra::from_html::convert(&html);
+        let converted = hypra::from_html::convert_with(&html, options);
         let mut path = target(file);
         if stdin {
             path = PathBuf::from("page.hypra");
@@ -257,6 +268,229 @@ fn from_html(args: &[String]) -> ExitCode {
     }
     eprintln!("{}, {}", plural(errors, "error"), plural(warnings, "warning"));
     if skipped { ExitCode::from(2) } else { ExitCode::SUCCESS }
+}
+
+/// `hypra from-html old-site --out new-site`: the pages in `pages/`, what they share in `layouts/`, and all other
+/// files in `public/`. Nothing in the old folder changes.
+fn from_html_site(folder: &Path, out: &Path, options: hypra::from_html::Options) -> ExitCode {
+    let failed = |message: String| {
+        eprintln!("{message}");
+        ExitCode::from(2)
+    };
+    if fs::read_dir(out).is_ok_and(|mut files| files.next().is_some()) || out.is_file() {
+        return failed(format!("{} already exists; give --out a new folder", out.display()));
+    }
+    // the new folder isn't there yet, so the one it goes into says where it is
+    let real = |p: &Path| fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p }).ok();
+    let parent = out.ancestors().find(|p| real(p).is_some()).unwrap_or(Path::new(""));
+    if out.strip_prefix(parent).is_ok_and(|new| new.components().any(|c| c == std::path::Component::ParentDir)) {
+        return failed(format!("{} goes through a folder that isn't there", out.display()));
+    }
+    let parent = real(parent);
+    if fs::canonicalize(folder).is_ok_and(|folder| parent.is_some_and(|p| p.starts_with(folder))) {
+        return failed(format!("{} is inside the old site; give --out a folder outside it", out.display()));
+    }
+    let (mut pages, mut others, mut left_out) = (vec![], vec![], vec![]);
+    if let Err(e) = old_files(folder, "", &mut others, &mut left_out) {
+        return failed(format!("can't read {}: {e}", folder.display()));
+    }
+    let mut unread = false;
+    others.sort();
+    for name in others.extract_if(.., |name| hypra::from_html::is_page(Path::new(name))) {
+        let file = folder.join(&name);
+        match html_text(&file.to_string_lossy(), fs::read(&file)) {
+            Some(html) => pages.push((name, html)),
+            None => unread = true,
+        }
+    }
+    let converted = hypra::from_html::convert_site(&pages, options);
+    if converted.kept.len() == pages.len() {
+        return failed(format!("{} has no HTML pages", folder.display()));
+    }
+    others.extend(converted.kept.iter().cloned());
+    // Hypra writes a Markdown and a JSON version of each page next to it
+    let own: std::collections::HashSet<String> = converted
+        .files
+        .keys()
+        .filter_map(|name| name.strip_prefix("pages/")?.strip_suffix(".hypra"))
+        .map(|page| if page == "index" { String::new() } else { format!("{page}/") })
+        .flat_map(|folder| [format!("{folder}index.md"), format!("{folder}index.json")])
+        .collect();
+    let copies = others.extract_if(.., |name| own.contains(name)).count();
+    // an old list of addresses would replace the one Hypra writes
+    let sitemap = others.iter().position(|name| name == "sitemap.xml");
+    let listed = converted.files.contains_key("data/site.json");
+    if let Some(at) = sitemap.filter(|_| listed) {
+        others.remove(at);
+    }
+    let written = converted.files.iter().try_for_each(|(name, text)| {
+        let path = out.join(name);
+        fs::create_dir_all(path.parent().unwrap_or(out))?;
+        fs::write(path, text)
+    });
+    let copied = written.and_then(|()| {
+        others.iter().try_for_each(|name| {
+            let path = out.join("public").join(name);
+            fs::create_dir_all(path.parent().unwrap_or(out))?;
+            fs::copy(folder.join(name), path).map(|_| ())
+        })
+    });
+    if let Err(e) = copied {
+        return failed(format!("can't write the site to {}: {e}", out.display()));
+    }
+    for name in converted.files.keys() {
+        eprintln!("✔ {}", out.join(name).display());
+    }
+    if !others.is_empty() {
+        eprintln!("✔ {} in {}", plural(others.len(), "other file"), out.join("public").display());
+    }
+    eprintln!();
+    for (page, note) in &converted.notes {
+        let line = if note.line > 0 { format!(":{}", note.line) } else { String::new() };
+        let place = if page.is_empty() { folder.to_path_buf() } else { folder.join(page) };
+        eprintln!("note: {}\n --> {}{line}", note.message, place.display());
+    }
+    if copies > 0 {
+        let files = plural(copies, "index.md or index.json file");
+        eprintln!("note: {files} left out: Hypra writes these for every page\n --> {}", folder.display());
+    }
+    if sitemap.is_some() {
+        let message = match listed {
+            true => "left out: `hypra site` writes a new one",
+            false => "this has the old addresses; with a url in data/site.json, `hypra site` writes a new one",
+        };
+        eprintln!("note: {message}\n --> {}", folder.join("sitemap.xml").display());
+    }
+    for name in &left_out {
+        eprintln!(
+            "note: left out, as it may not be for visitors; if it is, copy it to public/\n --> {}",
+            folder.join(name).display()
+        );
+    }
+    let site = hypra::site::build(out, None, false);
+    let errors = site.errors();
+    eprintln!(
+        "\n{}, {}: `hypra site {}` lists them and builds the site, `hypra dev {2}` shows it",
+        plural(errors, "error"),
+        plural(site.messages.len() - errors, "warning"),
+        out.display()
+    );
+    if unread { ExitCode::from(2) } else { ExitCode::SUCCESS }
+}
+
+/// Types of files that sites publish. Anything else may be a backup, a key or a database, which nobody meant to.
+const PUBLIC: &[&str] = &[
+    "html",
+    "htm",
+    "css",
+    "js",
+    "mjs",
+    "map",
+    "json",
+    "jsonld",
+    "geojson",
+    "webmanifest",
+    "xml",
+    "xsl",
+    "rss",
+    "atom",
+    "txt",
+    "md",
+    "csv",
+    "tsv",
+    "vtt",
+    "srt",
+    "ics",
+    "vcf",
+    "wasm",
+    "glb",
+    "gltf",
+    "svg",
+    "png",
+    "apng",
+    "jpg",
+    "jpeg",
+    "gif",
+    "webp",
+    "avif",
+    "ico",
+    "bmp",
+    "tif",
+    "tiff",
+    "woff",
+    "woff2",
+    "ttf",
+    "otf",
+    "eot",
+    "mp3",
+    "m4a",
+    "ogg",
+    "oga",
+    "opus",
+    "wav",
+    "flac",
+    "mp4",
+    "m4v",
+    "webm",
+    "ogv",
+    "mov",
+    "pdf",
+    "epub",
+    "doc",
+    "docx",
+    "xls",
+    "xlsx",
+    "ppt",
+    "pptx",
+    "odt",
+    "ods",
+    "odp",
+    "zip",
+    "gz",
+    "tgz",
+    "xz",
+    "7z",
+    "dmg",
+    "exe",
+    "msi",
+    "apk",
+    "deb",
+    "rpm",
+];
+
+/// Whether visitors were meant to get a file. `CNAME` and `_redirects` have no type, and keys like `id_rsa` neither.
+fn is_public(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    let mut parts = name.split('.').skip(1);
+    let code = |part: &str| part.starts_with("php") || matches!(part, "phtml" | "sql" | "sqlite" | "db" | "inc");
+    match name.rsplit_once('.') {
+        Some((_, "html" | "htm")) => true,
+        Some((_, kind)) => PUBLIC.contains(&kind) && !parts.any(code),
+        None => !name.starts_with("id_") && !name.ends_with('~'),
+    }
+}
+
+/// The files of an old site by their path in it. Hidden ones, like `.git` and `.env`, and those that may not be meant
+/// for visitors are left out: in `public/`, anyone could read them.
+fn old_files(folder: &Path, prefix: &str, found: &mut Vec<String>, left_out: &mut Vec<String>) -> std::io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = format!("{prefix}{name}");
+        let hidden = name.starts_with('.') && name != ".well-known";
+        // a link can lead out of the site
+        let kind = entry.file_type()?;
+        if hidden || name == "node_modules" || kind.is_symlink() || (!kind.is_dir() && !is_public(&name)) {
+            if !matches!(name.as_str(), ".DS_Store" | ".git") {
+                left_out.push(path);
+            }
+        } else if kind.is_dir() {
+            old_files(&entry.path(), &format!("{path}/"), found, left_out)?;
+        } else {
+            found.push(path);
+        }
+    }
+    Ok(())
 }
 
 /// The text of an HTML file, or `None` after saying why it can't be read.

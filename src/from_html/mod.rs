@@ -3,7 +3,10 @@
 
 mod check;
 mod entities;
+mod fields;
 mod parse;
+#[cfg(feature = "site")]
+mod site;
 
 use crate::elements::{self, Spec};
 use crate::html;
@@ -12,6 +15,8 @@ use parse::{Document, Element, Node, Tag, parse};
 
 pub use check::{Checked, check};
 pub use entities::text;
+#[cfg(feature = "site")]
+pub use site::{ConvertedSite, convert_site, is_page};
 
 /// Something in the HTML that Hypra can't write as it was, or that a browser had to repair.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,16 +38,44 @@ pub struct Converted {
 /// Lines longer than this are broken up where possible.
 const WIDTH: usize = 100;
 
+/// How a page is converted.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Options {
+    /// Writes a label and its input as one `field`, which changes the page's HTML a little.
+    pub fields: bool,
+}
+
 pub fn convert(source: &str) -> Converted {
+    convert_with(source, Options::default())
+}
+
+pub fn convert_with(source: &str, options: Options) -> Converted {
     let mut notes = vec![];
     let doc = parse(source.trim_start_matches('\u{feff}'), &mut notes);
     let whole = doc.whole;
-    let mut writer = Writer { out: String::new(), settings: vec![], tags: vec![], notes: &mut notes };
-    writer.page(doc);
-    let Writer { out, settings, tags, .. } = writer;
+    let mut writer = Writer::new(&mut notes, options);
+    let page = writer.prepare(doc);
+    writer.write(&page, "page", None);
+    let Writer { out, tags, .. } = writer;
     notes.sort_by_key(|n| n.line);
-    let places = places(&out, &settings, &tags);
+    let places = places(&out, &page.tags, &tags);
     Converted { source: out, notes, whole, places }
+}
+
+/// A page read from HTML, ready to be written.
+#[derive(Default)]
+struct Page {
+    /// The title and the other settings, in order.
+    settings: Vec<(&'static str, String)>,
+    /// The tags behind the settings, like `<title>`.
+    tags: Vec<(&'static str, Tag)>,
+    /// `<html>` and `<body>`, for their attributes.
+    html: Element,
+    body: Element,
+    head: Vec<Node>,
+    children: Vec<Node>,
+    /// Its security policy lists hashes of scripts and styles, so not a space in them may change.
+    exact_code: bool,
 }
 
 /// Finds the elements in the written page. They're in the order of `tags`, which starts with the page's own.
@@ -72,16 +105,27 @@ fn places(source: &str, settings: &[(&str, Tag)], tags: &[Tag]) -> Vec<((usize, 
     places
 }
 
+#[cfg(feature = "site")]
+impl Page {
+    fn setting(&self, name: &str) -> Option<&str> {
+        self.settings.iter().find(|(n, _)| *n == name).map(|(_, value)| value.as_str())
+    }
+}
+
 struct Writer<'n> {
     out: String,
-    /// The tags behind the page's settings, like `<title>`.
-    settings: Vec<(&'static str, Tag)>,
+    options: Options,
+    exact_code: bool,
     /// The tags behind the elements written, in order.
     tags: Vec<Tag>,
     notes: &'n mut Vec<Note>,
 }
 
-impl Writer<'_> {
+impl<'n> Writer<'n> {
+    fn new(notes: &'n mut Vec<Note>, options: Options) -> Self {
+        Writer { out: String::new(), options, exact_code: false, tags: vec![], notes }
+    }
+
     fn note(&mut self, message: impl Into<String>) {
         let note = Note { line: 0, message: message.into() };
         if !self.notes.contains(&note) {
@@ -95,26 +139,23 @@ impl Writer<'_> {
         self.out.push('\n');
     }
 
-    fn page(&mut self, mut doc: Document) {
+    /// Reads the page's settings, and cleans up what's in it.
+    fn prepare(&mut self, mut doc: Document) -> Page {
         let mut head = Head::take(&mut doc, self.notes);
         head.rest = self.cleaned(head.rest, false);
-        self.settings = std::mem::take(&mut head.tags);
-        self.tags.push(doc.html.tag);
-        let mut args = vec![];
-        match &head.title {
-            Some(title) => args.push(format!("title: {}", quoted(title))),
+        let mut settings: Vec<(&'static str, String)> = vec![];
+        match head.title.take() {
+            Some(title) => settings.push(("title", title)),
             None if !doc.whole => {
-                args.push("title: \"Untitled\"".into());
-                args.push("robots: \"noindex\"".into());
+                settings.push(("title", "Untitled".into()));
+                settings.push(("robots", "noindex".into()));
                 self.note(
                     "this is a piece of a page, so its title is made up and `robots` keeps it out of search results",
                 );
             }
             None => {}
         }
-        for (name, value) in &head.settings {
-            args.push(format!("{name}: {}", quoted(value)));
-        }
+        settings.extend(head.settings);
         if doc.whole && doc.html.attr("lang").is_none_or(str::is_empty) {
             self.note(
                 "the page doesn't say its language; Hypra writes lang=\"en\" unless the page has `lang: \"...\"`",
@@ -129,34 +170,52 @@ impl Writer<'_> {
         doc.html.attrs.retain(|(name, value)| {
             !name.starts_with("xmlns") && !(name == "lang" && value.as_ref().is_none_or(|v| v.is_empty()))
         });
+        let mut children = self.cleaned(std::mem::take(&mut doc.body.children), false);
+        if self.options.fields {
+            fields::convert(&mut children, self.notes);
+        }
+        let exact_code = head.rest.iter().any(|node| {
+            matches!(node, Node::Element(el) if el.name == "meta"
+                && el.attr("http-equiv").is_some_and(|h| h.eq_ignore_ascii_case("content-security-policy"))
+                && el.attr("content").is_some_and(|policy| policy.contains("'sha")))
+        });
+        Page { settings, tags: head.tags, html: doc.html, body: doc.body, head: head.rest, children, exact_code }
+    }
+
+    /// Writes a page, or a layout when `what` is `layout Site`. `layout` is the one the page uses.
+    fn write(&mut self, page: &Page, what: &str, layout: Option<&str>) {
+        self.exact_code = page.exact_code;
+        self.tags.push(page.html.tag);
+        let mut args: Vec<String> = layout.map(|name| format!("layout: {name}")).into_iter().collect();
+        args.extend(page.settings.iter().map(|(name, value)| format!("{name}: {}", quoted(value))));
         let spec = elements::spec("page").expect("pages have a spec");
-        args.extend(self.attributes(&doc.html, &spec, false));
-        let one_line = format!("page({}) {{", args.join(", "));
+        args.extend(self.attributes(&page.html, &spec, false));
+        let list = if args.is_empty() && what != "page" { String::new() } else { format!("({})", args.join(", ")) };
+        let one_line = format!("{what}{list} {{");
         if one_line.chars().count() <= WIDTH {
             self.line(0, &one_line);
         } else {
-            self.line(0, "page(");
+            self.line(0, &format!("{what}("));
             for arg in &args {
                 self.line(1, &format!("{arg},"));
             }
             self.line(0, ") {");
         }
-        if !head.rest.is_empty() {
+        if !page.head.is_empty() {
             self.line(1, "head {");
-            self.tags.push(doc.html.tag);
-            tags(&head.rest, &mut self.tags);
-            self.items(&head.rest, 2, false);
+            self.tags.push(page.html.tag);
+            tags(&page.head, &mut self.tags);
+            self.items(&page.head, 2, false);
             self.line(1, "}");
         }
         let spec = elements::spec("body").expect("body is an element");
-        let body = self.attributes(&doc.body, &spec, false);
+        let body = self.attributes(&page.body, &spec, false);
         if !body.is_empty() {
             self.line(1, &format!("body({})", body.join(", ")));
-            self.tags.push(doc.body.tag);
+            self.tags.push(page.body.tag);
         }
-        let children = self.cleaned(doc.body.children, false);
-        tags(&children, &mut self.tags);
-        self.items(&children, 1, false);
+        tags(&page.children, &mut self.tags);
+        self.items(&page.children, 1, false);
         self.line(0, "}");
     }
 
@@ -282,7 +341,10 @@ impl Writer<'_> {
             [] => self.line(depth, &start),
             [Node::Text(text)] => {
                 let text = if is_json(el) { without_data(text) } else { text.clone() };
-                let text = string(&text, depth, is_code(&el.name));
+                // a policy's hashes don't cover JSON, except for import maps
+                let covered = !is_json(el) || el.attr("type").is_some_and(|t| t.eq_ignore_ascii_case("importmap"));
+                let exact = self.exact_code && is_code(&el.name) && covered && undented(&text) != text;
+                let text = if exact { escaped(&text) } else { string(&text, depth, is_code(&el.name)) };
                 self.line(depth, &format!("{start} {text}"));
             }
             children => {
@@ -335,7 +397,13 @@ impl Writer<'_> {
     /// An element's name and attributes: `a("/about", class: "button")`.
     fn start(&mut self, el: &Element, foreign: bool) -> String {
         let spec = elements::html_spec(&el.name);
-        let args = self.attributes(el, &spec, foreign);
+        let args = if el.name == "field" {
+            let attrs = fields::others(el);
+            let rest = self.attributes(&attrs, &elements::html_spec("input"), false);
+            fields::arguments(el, rest)
+        } else {
+            self.attributes(el, &spec, foreign)
+        };
         if args.is_empty() { el.name.clone() } else { format!("{}({})", el.name, args.join(", ")) }
     }
 

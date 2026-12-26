@@ -1,6 +1,6 @@
 //! `hypra from-html`: an HTML page as Hypra, with nothing lost and its mistakes still in it.
 
-use hypra::from_html::{Converted, check, convert};
+use hypra::from_html::{Converted, Options, check, convert, convert_site, convert_with};
 use hypra::{compile_with, fmt, lexer, parser};
 use serde_json::json;
 
@@ -357,4 +357,276 @@ fn many_scripts_take_no_longer_than_as_much_text() {
     let start = std::time::Instant::now();
     assert!(convert(&html).source.len() > html.len() / 2);
     assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}
+
+fn fields(html: &str) -> Converted {
+    convert_with(&format!("<form action=/news method=post>{html}</form>"), Options { fields: true })
+}
+
+#[test]
+fn labels_and_inputs_become_fields() {
+    for (html, field) in [
+        (
+            "<label for=e>Email</label> <input id=e type=email name=email required maxlength=80>",
+            "\"email\", type: Email(max: 80), label: \"Email\", id: \"e\"",
+        ),
+        (
+            "<label>Name <input name=n value=Ada placeholder=You></label>",
+            "\"n\", type: String, label: \"Name\", optional: true, default: \"Ada\", placeholder: \"You\"",
+        ),
+        (
+            "<label>Age <input type=number name=a min=1 max=9 required></label>",
+            "\"a\", type: Int(1..9), label: \"Age\"",
+        ),
+        (
+            "<label>Day <input type=date name=d min=2026-01-01></label>",
+            "\"d\", type: Date(min: \"2026-01-01\"), label: \"Day\", optional: true",
+        ),
+        (
+            "<label>Note <textarea name=t>a {b}</textarea></label>",
+            "\"t\", type: Text, label: \"Note\", optional: true, default: \"a {{b}}\"",
+        ),
+        (
+            "<label>Size <select name=s><option value=s>Small<option value=l selected>Large</select></label>",
+            "\"s\", type: Choice(s: \"Small\", l: \"Large\"), label: \"Size\", optional: true, default: \"l\"",
+        ),
+        (
+            "<label><input type=checkbox name=ok value=1 required> I agree</label>",
+            "\"ok\", type: Accept, label: \"I agree\"",
+        ),
+    ] {
+        let converted = fields(html);
+        assert!(converted.source.contains(&format!("field({field})\n")), "{html}\n{}", converted.source);
+        assert!(converted.source.contains("name: \"news\"") && converted.notes.len() == 1, "{:?}", converted.notes);
+        compiled(&converted);
+    }
+}
+
+#[test]
+fn inputs_that_fields_cannot_write_stay() {
+    for (html, reason) in [
+        ("<label>A <input type=radio name=a value=1></label>", "type `radio`"),
+        ("<label>A <input></label>", "it has no name"),
+        ("<label class=big>A <input name=a></label>", "its label has `class`"),
+        ("<label>A <input type=number name=a step=5></label>", "`step`"),
+        ("<label><input type=checkbox name=a value=yes> A</label>", "ticked"),
+        ("<label>A <select name=a required><option>x<option>y</select></label>", "first option"),
+        ("<label>A <select name=a><optgroup label=g><option>x</optgroup></select></label>", "groups"),
+        ("<label>A <select name=a multiple><option>x</select></label>", "one choice"),
+        ("<label for=x>A</label><input id=x name=a label=b>", "`label`"),
+        ("<label>A <input type=file name=a></label>", "the file's name only"),
+        ("<label>A <input name=a maxlength=-1></label>", "`maxlength`"),
+        ("<label>A <select name=a><option value=x>1<option value=x>2</select></label>", "two options"),
+        ("<label>A <select name=a required><option value=''>Pick<option>x</select></label>", "empty option"),
+    ] {
+        let converted = fields(html);
+        assert!(!converted.source.contains("field("), "{html}\n{}", converted.source);
+        assert!(converted.notes.iter().any(|n| n.message.contains(reason)), "{html} {:?}", converted.notes);
+    }
+    // only when asked, and only in forms
+    assert!(!body("<form><label>A <input name=a></label></form>").contains("field"));
+    let outside = convert_with("<label>A <input name=a></label>", Options { fields: true });
+    assert!(!outside.source.contains("field(") && outside.notes.len() == 1, "{:?}", outside.notes);
+}
+
+fn site(pages: &[(&str, &str)]) -> hypra::from_html::ConvertedSite {
+    let pages: Vec<_> = pages.iter().map(|(name, html)| (name.to_string(), html.to_string())).collect();
+    convert_site(&pages, Options::default())
+}
+
+#[test]
+fn what_pages_share_becomes_a_layout() {
+    let page = |title: &str, up: &str, on: &str, main: &str| {
+        format!(
+            "<!doctype html><html lang=de><title>{title} | Rye</title><link rel=stylesheet href={up}a.css>\
+             <link rel=canonical href=https://rye.example/{title}.html><body class=b><div id=page><nav><a {on} \
+             href='{up}index.html'>Home</a></nav><main>{main}</main></div><footer>Bye</footer>"
+        )
+    };
+    let site = site(&[
+        ("index.html", &page("index", "", "class=active", "<h1>Home</h1><a href='blog/one.html?a=1#b'>One</a>")),
+        (
+            "blog/index.html",
+            &page("blog/index", "../", "", "<h1>Blog</h1><img src=x.png alt=x srcset='x.png 1x, ../y.png 2x'>"),
+        ),
+        (
+            "blog/one.html",
+            &page("blog/one", "../", "", "<h1>One</h1><a href=./>Blog</a><a href=#c>C</a><a href=//x.org/a>X</a>"),
+        ),
+        ("alone.html", "<title>Alone</title><p>x"),
+    ]);
+    assert_eq!(
+        site.files["layouts/site.hypra"],
+        "layout Site(title_suffix: \" | Rye\", lang: \"de\") {\n  head {\n    link(rel: \"stylesheet\", href: \
+         \"/a.css\")\n  }\n  body(class: \"b\")\n  div(id: \"page\") {\n    nav { a(\"/\") \"Home\" }\n    main {\n      \
+         slot\n    }\n  }\n  footer \"Bye\"\n}\n"
+    );
+    assert_eq!(
+        site.files["pages/index.hypra"],
+        "use \"../layouts/site.hypra\"\n\npage(layout: Site, title: \"index\") {\n  h1 \"Home\"\n  \
+         a(\"/blog/one/?a=1#b\") \"One\"\n}\n"
+    );
+    let blog = &site.files["pages/blog.hypra"];
+    assert!(blog.contains("img(\"/blog/x.png\"") && blog.contains("\"/blog/x.png 1x, /y.png 2x\""), "{blog}");
+    let one = &site.files["pages/blog/one.hypra"];
+    assert!(one.starts_with("use \"../../layouts/site.hypra\"") && one.contains("a(\"/blog/\") \"Blog\""), "{one}");
+    assert!(one.contains("a(\"#c\")") && one.contains("a(\"//x.org/a\")"), "{one}");
+    assert!(site.files["pages/alone.hypra"].starts_with("page(title: \"Alone\")"));
+    assert!(site.files["data/site.json"].contains("https://rye.example"));
+    assert_eq!(site.notes.iter().filter(|(_, n)| n.message.contains("menu marked")).count(), 1);
+}
+
+#[test]
+fn styles_keep_their_order_in_a_layout() {
+    // the last style wins, so the shared one can't move in front of a page's own
+    let page = |own: &str| {
+        format!(
+            "<title>T</title><link rel=icon href=/i.svg><link rel=stylesheet href=/first.css><style>{own}</style>\
+                 <link rel=stylesheet href=/last.css><nav>n</nav><p>{own}</p><footer>f</footer>"
+        )
+    };
+    let site = site(&[("a.html", &page("a")), ("b.html", &page("b"))]);
+    let layout = &site.files["layouts/site.hypra"];
+    assert!(layout.contains("/first.css") && layout.contains("/i.svg") && !layout.contains("/last.css"), "{layout}");
+    assert!(site.files["pages/a.hypra"].contains("/last.css"));
+}
+
+#[test]
+fn pages_with_one_address_are_said() {
+    let site = site(&[
+        ("a.html", "<title>1</title>"),
+        ("a/index.html", "<title>2</title>"),
+        ("a b.html", "<title>3</title><a href=a%20b.html>x</a>"),
+    ]);
+    assert!(site.files["pages/a.hypra"].contains("\"1\""));
+    assert!(site.notes.iter().any(|(page, n)| page == "a/index.html" && n.message.contains("a.html")));
+    assert!(site.files["pages/a-b.hypra"].contains("a(\"/a-b/\")"), "{:?}", site.files);
+}
+
+#[test]
+fn code_with_a_hash_in_the_policy_stays_exact() {
+    let policy = "<meta http-equiv=Content-Security-Policy content=\"style-src 'sha256-x'\">";
+    let style = "\n    a { color: red }\n    b { content: \"\\201C\" }\n  ";
+    let html = compiled(&convert(&format!("<title>T</title>{policy}<style>{style}</style><h1>x</h1>")));
+    assert!(html.contains(&format!("<style>{style}</style>")), "{html}");
+}
+
+#[test]
+fn a_field_changes_nothing_a_visitor_reads_or_sends() {
+    // text on both sides of an input, or after it, can't be a label in front of it
+    for html in ["<label>From <input name=a> km</label>", "<label><input name=a> km</label>"] {
+        assert!(!fields(html).source.contains("field("), "{html}");
+    }
+    let indented = fields("<label>A <select name=a><option>&nbsp;Sub</select></label>").source;
+    assert!(indented.contains("Choice(\"\u{a0}Sub\")"), "{indented}");
+    let form =
+        "<form action=/a method=post enctype=multipart/form-data><label>A <input type=file name=a></label></form>";
+    let html = compiled(&convert_with(form, Options { fields: true }));
+    assert_eq!(html.matches("enctype").count(), 1, "{html}");
+}
+
+#[test]
+fn text_that_starts_with_a_line_break_keeps_it() {
+    for html in ["<textarea aria-label=a>\n\na</textarea>", "<pre>\n\na</pre>"] {
+        let built = compiled(&convert(html));
+        assert!(built.contains(">\n\na</"), "{built}");
+    }
+}
+
+/// The body and head of the page `a.html` in a site with `b.html` and `sub/c.html`.
+fn moved(html: &str) -> String {
+    let html = format!("<html><title>A</title>{html}");
+    let site = site(&[("sub/a.html", &html), ("b.html", "<title>B</title>"), ("sub/c.html", "<title>C</title>")]);
+    site.files["pages/sub/a.hypra"].clone()
+}
+
+#[test]
+fn every_kind_of_address_moves() {
+    for (html, expected) in [
+        (
+            "<img alt=x src=p.png srcset='https://c.io/w_1,h_5/a.jpg 100w, b,1.png 2x,c.png'>",
+            "\"https://c.io/w_1,h_5/a.jpg 100w, /sub/b,1.png 2x, /sub/c.png\"",
+        ),
+        ("<svg><use xlink:href='../i.svg#a'/></svg>", "\"/i.svg#a\""),
+        ("<meta http-equiv=refresh content='5; url=../b.html'>", "\"5; url=/b/\""),
+        ("<meta property=og:image content=../p.png>", "image: \"/p.png\""),
+        ("<body style='background:URL(../p.png)'><p>x", "URL(/p.png)"),
+        ("<img alt=x src=/x.png data-src=y.png>", "data-src: \"/sub/y.png\""),
+        (
+            "<style>@import 's.css';@import url(\"t.css\");a{b:url( ../u.png )}</style>",
+            "@import '/sub/s.css';@import url(\\\"/sub/t.css\\\");a{b:url( /u.png)}",
+        ),
+        ("<base href=../><a href=b.html>x</a>", "a(\"/b/\")"),
+        ("<base href=/><a href='#t'>x</a>", "a(\"/#t\")"),
+        ("<base href=https://x.org/><a href=b.html>x</a>", "a(\"b.html\")"),
+    ] {
+        let page = moved(html);
+        let plain = page.replace("\"\"\"", "");
+        assert!(plain.contains(expected) || plain.contains(&expected.replace("\\\"", "\"")), "{html}\n{page}");
+    }
+}
+
+#[test]
+fn links_with_the_sites_own_domain_move_too() {
+    let a = "<title>A</title><link rel=canonical href=http://ex.com/a.html><a href=https://ex.com/b.html#x>B</a>";
+    let b = "<title>B</title><link rel=canonical href=https://ex.com/b.html><meta property=og:url content=https://ex.com/b.html>\
+             <a href=https://ex.com/f.pdf>F</a>";
+    let site_ = site(&[("a.html", a), ("b.html", b)]);
+    assert!(site_.files["data/site.json"].contains("https://ex.com"));
+    assert!(site_.files["pages/a.hypra"].contains("a(\"/b/#x\")"));
+    let b = &site_.files["pages/b.hypra"];
+    assert!(!b.contains("canonical") && !b.contains("og:url") && b.contains("https://ex.com/f.pdf"), "{b}");
+    // with nothing that replaces it, it stays
+    let only = site(&[("a.html", "<title>A</title><meta property=og:url content=https://ex.com/a>")]);
+    assert!(only.files["pages/a.hypra"].contains("og:url"));
+}
+
+#[test]
+fn a_layout_takes_only_what_is_the_same() {
+    // no line of text is cut in two
+    let page = |end: &str| format!("<title>T</title><header>h</header><div>un<b>{end}</b></div>");
+    let text = site(&[("a.html", &page("do")), ("b.html", &page("til"))]);
+    assert!(text.files["pages/a.hypra"].contains("\"un\" b \"do\""), "{}", text.files["pages/a.hypra"]);
+    // a class that's the same on every page isn't the mark of the current one
+    let page = |on: &str| {
+        format!(
+            "<title>T</title><nav><a class='{on}' href=/x>x</a></nav><div class='tab active'>1</div><main>{on}</main>"
+        )
+    };
+    let tabs = site(&[("a.html", &page("active")), ("b.html", &page(""))]);
+    let layout = &tabs.files["layouts/site.hypra"];
+    assert!(layout.contains("tab active") && !layout.contains("class: \"active\""), "{layout}");
+    // one odd page doesn't cost the others their layout
+    let page = |top: &str, end: &str| format!("<title>T</title><header>{top}</header><p>x</p><footer>{end}</footer>");
+    let (same, top, end) = (page("h", "f"), page("other", "f"), page("h", "other"));
+    let odd = site(&[("a.html", &same), ("b.html", &same), ("c.html", &same), ("d.html", &top), ("e.html", &end)]);
+    let layout = &odd.files["layouts/site.hypra"];
+    assert!(layout.contains("header \"h\"") && layout.contains("footer \"f\""), "{layout}");
+    assert_eq!(odd.files.values().filter(|f| f.contains("layout: Site,")).count(), 3);
+    // a script can't get in front of the policy it's under
+    let page = |hash: &str| {
+        format!(
+            "<title>T</title><meta http-equiv=content-security-policy content={hash}><script>x()</script><nav>n</nav><p>{hash}</p><footer>f</footer>"
+        )
+    };
+    let policy = site(&[("a.html", &page("a")), ("b.html", &page("b"))]);
+    assert!(!policy.files["layouts/site.hypra"].contains("x()"));
+}
+
+#[test]
+fn files_get_an_address_or_stay_files() {
+    let page = "<title>T</title><a href=old.html>o</a><a href='c%23.html'>c</a>";
+    let site = site(&[
+        ("index.html", page),
+        ("old.htm", "<title>htm</title>"),
+        ("old.html", "<title>html</title>"),
+        ("c#.html", "<title>C</title>"),
+        ("index/index.html", "<title>I</title>"),
+        ("google1.html", "google-site-verification: google1.html"),
+    ]);
+    let index = &site.files["pages/index.hypra"];
+    assert!(index.contains("a(\"/old/\")") && index.contains("a(\"/c/\")"), "{index}");
+    assert!(site.files["pages/old.hypra"].contains("\"html\"") && site.files.contains_key("pages/c.hypra"));
+    assert!(site.files.contains_key("pages/index/index.hypra"));
+    assert_eq!(site.kept, ["google1.html"]);
 }

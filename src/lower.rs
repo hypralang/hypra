@@ -675,6 +675,14 @@ impl<'a> Lowerer<'a> {
             open.push(fixed(&close));
             self.html_line(depth, open);
         } else if is_inline_content(el) {
+            // browsers leave out a line break right after these tags, so text that starts with one needs another
+            let first = el.value.as_ref().or(match el.children.first() {
+                Some(Item::Text(value)) => Some(value),
+                _ => None,
+            });
+            if matches!(tag, "textarea" | "pre") && first.and_then(Value::as_str).is_some_and(|t| t.starts_with('\n')) {
+                open.push(fixed("\n"));
+            }
             let html = self.inline_html(el);
             open.extend(html);
             open.push(fixed(&close));
@@ -1156,6 +1164,9 @@ impl<'a> Lowerer<'a> {
                 let mut c = vec![fixed(&format!("<textarea name=\"{name}\"{bounds}"))];
                 c.extend(extra);
                 c.push(fixed(&format!("{req}>")));
+                if matches!(&default, Some(Expr::Lit(Json::String(text))) if text.starts_with('\n')) {
+                    c.push(fixed("\n"));
+                }
                 c.extend(default.as_ref().map(escaped));
                 c.push(fixed("</textarea>"));
                 c
