@@ -27,3 +27,7 @@ page(title: "Shoes", description: "All our running shoes, from light racers to t
   }
 }
 ```
+
+A button outside the form counts when it names the form's `id`: `button(form: "search") "Search"`. A form with
+`method: "get"`, no address and no `field` isn't reported: a script works with it, like a calculator that shows the
+result while someone types.

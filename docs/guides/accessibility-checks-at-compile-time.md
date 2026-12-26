@@ -149,6 +149,8 @@ What it checks, among others:
 | headings go down one level at a time, and a page has one `h1` | `A11Y-006`, `SEO-003` |
 | videos need captions; autoplaying videos are muted | `A11Y-003`, `A11Y-011` |
 | iframes need a title; no positive `tabindex` | `A11Y-009`, `A11Y-010` |
+| lists hold only items, headings have text, no button in a link | `A11Y-017`, `A11Y-018`, `A11Y-020` |
+| ARIA names are spelled right, and Tab doesn't stop at hidden things | `A11Y-019`, `A11Y-016` |
 
 The [error reference](https://hypralang.dev/docs/#errors) lists all of them. A few details that make this work
 on real sites:

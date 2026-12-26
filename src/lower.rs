@@ -115,6 +115,9 @@ pub fn lower<'a>(items: &'a [Item], defs: &Defs<'a>, stem: &str) -> Result<Progr
     }
     let at = |v: Option<&Value>| v.map(|v| (v.pos, v.len));
     let setting = |key: &str| page.arg(key).or_else(|| chain_setting(&chain, key));
+    // the rules on titles and descriptions are about search results
+    let noindex = setting("robots").and_then(crate::check::static_text).is_some_and(crate::check::is_noindex);
+    let shown = |v: Option<&Value>| at(v.filter(|_| !noindex));
     Ok(Program {
         ops,
         vars: l.vars,
@@ -122,9 +125,9 @@ pub fn lower<'a>(items: &'a [Item], defs: &Defs<'a>, stem: &str) -> Result<Progr
         meta: Meta {
             title: settings.title,
             full_title: settings.full_title,
-            title_at: at(page.arg("title")),
+            title_at: shown(page.arg("title")),
             description: settings.description,
-            description_at: at(setting("description")),
+            description_at: shown(setting("description")),
             lang: settings.lang,
             lang_at: at(setting("lang")),
             canonical: settings.canonical,

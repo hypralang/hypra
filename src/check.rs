@@ -1,6 +1,7 @@
 //! Structural checks before lowering: every element and attribute against the element table,
 //! plus accessibility, forms, SEO basics, components and layouts.
 
+use crate::a11y;
 use crate::defs::{
     Defs, chain_setting, contains_slot, forward_root, given_content, is_html_attribute, layout_chain, named_content,
     param_name, slot_name,
@@ -37,7 +38,11 @@ pub fn check<'a>(items: &'a [Item], defs: &'a Defs<'a>, is_entry: bool, lang: Op
         links: vec![],
         link_context: 0,
         in_label: 0,
-        label_targets: label_targets(items, defs),
+        silent: 0,
+        unseen: false,
+        control: None,
+        label_targets: targets(items, defs, "label", "for"),
+        form_targets: targets(items, defs, "button", "form"),
         diags: vec![],
         allowed: vec![],
         in_template: false,
@@ -81,8 +86,16 @@ struct Checker<'a> {
     link_context: usize,
     /// How many `label` elements the current item is in.
     in_label: usize,
-    /// The ids that a `label(for: ...)` names, in this file and its components and layouts.
+    /// How many elements around the current item, or itself, are hidden from screen readers.
+    silent: usize,
+    /// The current element is hidden from everyone.
+    unseen: bool,
+    /// The link or button the current item is in.
+    control: Option<&'a str>,
+    /// The ids that a `label(for: ...)` with text names, in this file and its components and layouts.
     label_targets: Vec<String>,
+    /// The ids of forms that a button outside them sends: `button(form: "search")`.
+    form_targets: Vec<String>,
     diags: Vec<Diagnostic>,
     /// Rule codes switched off by `allow` for the item currently being checked.
     allowed: Vec<String>,
@@ -110,7 +123,8 @@ enum InForm {
 
 impl<'a> Checker<'a> {
     fn report(&mut self, d: Diagnostic) {
-        if !self.allowed.contains(&d.code) {
+        let unheard = (self.silent > 0 || self.unseen) && a11y::SPOKEN.contains(&d.code.as_str());
+        if !self.allowed.contains(&d.code) && !unheard {
             self.diags.push(d);
         }
     }
@@ -228,17 +242,28 @@ impl<'a> Checker<'a> {
     }
 
     fn element(&mut self, e: &'a Element, parent: &str) {
-        let len = e.name.len();
         if is_name(&e.name) {
             self.call(e);
             self.items(&e.children, &e.name);
             return;
         }
+        let silent = usize::from(a11y::is_silent(e));
+        self.silent += silent;
         // inside svg and math, elements and attributes follow SVG and MathML; only code in them is checked
         if self.in_foreign {
             self.common(e);
-            return self.items(&e.children, &e.name);
+            self.items(&e.children, &e.name);
+            self.silent -= silent;
+            return;
         }
+        self.unseen = a11y::is_unseen(e);
+        self.html_element(e, parent);
+        self.unseen = false;
+        self.silent -= silent;
+    }
+
+    fn html_element(&mut self, e: &'a Element, parent: &str) {
+        let len = e.name.len();
         // inside an HTML template, slot is the web components element
         let spec = if e.name == "slot" && self.in_html_template {
             Some(elements::html_spec("slot"))
@@ -275,7 +300,7 @@ impl<'a> Checker<'a> {
             // a link's text can be its content, as long as something in it names the link
             TextRule::Required(code, message, help)
                 if if e.name == "a" {
-                    !has_name(e) && !e.flag("hidden") && !is_anchor(e)
+                    !a11y::has_name(e) && !is_anchor(e)
                 } else {
                     e.value.is_none() && e.children.is_empty()
                 } =>
@@ -295,13 +320,43 @@ impl<'a> Checker<'a> {
             "action" => self.action_name(e),
             "img" => self.image(e),
             "a" => self.link_text(e),
-            "iframe" if e.arg("title").is_none() => {
+            "iframe" if !a11y::is_labelled(e) => {
                 self.report(
                     Diagnostic::warning("A11Y-009", "iframe has no title", e.pos, len)
                         .help("describe it for screen readers, e.g. title: \"Map of our store\""),
                 );
             }
             "video" => self.video(e),
+            "audio" => self.autoplay(e),
+            "area"
+                if e.arg("href").is_some()
+                    && !e.arg("alt").is_some_and(a11y::says_something)
+                    && !a11y::is_labelled(e) =>
+            {
+                self.report(
+                    Diagnostic::error("A11Y-001", "`area` has no alt text", e.pos, len)
+                        .help("add alt: \"...\" that says where this part of the image leads"),
+                );
+            }
+            "ul" | "ol" => self.list(e),
+            "li" if !matches!(
+                parent,
+                "" | "page" | "component" | "layout" | "ul" | "ol" | "menu" | "template" | "slot"
+            ) && !is_name(parent)
+                && !parent.contains('-')
+                && e.arg("role").is_none() =>
+            {
+                self.report(
+                    Diagnostic::warning("A11Y-017", format!("`li` is inside {parent}, not in a list"), e.pos, len)
+                        .help("put it directly in a ul or ol, so screen readers say how many items there are"),
+                );
+            }
+            name if is_heading(name) && !a11y::has_name(e) => {
+                self.report(
+                    Diagnostic::warning("A11Y-018", format!("`{name}` has no text"), e.pos, len)
+                        .help("give it text, or remove it; screen readers list it as an empty heading"),
+                );
+            }
             "raw" => {
                 let from_data = |v: &&Value| v.as_path().is_some() || v.as_str().is_some_and(reads_data);
                 let html = e.value.as_ref().filter(from_data).map(|v| (v, "HTML"));
@@ -313,7 +368,7 @@ impl<'a> Checker<'a> {
                     );
                 }
             }
-            "button" if !has_name(e) && !e.flag("hidden") => {
+            "button" if !a11y::has_name(e) => {
                 self.report(
                     Diagnostic::error("A11Y-005", "button has no text", e.pos, len)
                         .help("button \"Send\", or aria-label: \"...\" for an icon button"),
@@ -325,6 +380,14 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         self.click_target(e);
+        self.nested_control(e);
+        // an element's own state ends here; what's in it has its own
+        self.unseen = false;
+        let outer_control = self.control;
+        if matches!(e.name.as_str(), "a" | "button") && a11y::is_control(e) {
+            self.control = Some(&e.name);
+        }
+        let label = usize::from(e.name == "label" && a11y::has_name(e));
 
         let was_control = std::mem::replace(&mut self.in_control, false);
         let was_form = if e.name == "form" { std::mem::replace(&mut self.form, InForm::Yes) } else { self.form };
@@ -333,10 +396,11 @@ impl<'a> Checker<'a> {
         self.in_html_template |= e.name == "template";
         let context = gives_link_context(e);
         self.link_context += usize::from(context);
-        self.in_label += usize::from(e.name == "label");
+        self.in_label += label;
         self.items(&e.children, &e.name);
-        self.in_label -= usize::from(e.name == "label");
+        self.in_label -= label;
         self.link_context -= usize::from(context);
+        self.control = outer_control;
         self.in_control = was_control;
         self.form = was_form;
         self.in_foreign = was_foreign;
@@ -348,12 +412,23 @@ impl<'a> Checker<'a> {
     /// someone types.
     fn control_label(&mut self, e: &Element) {
         let kind = e.arg("type").and_then(static_text).unwrap_or_default().to_ascii_lowercase();
-        // these name themselves with their value, or aren't seen
-        if e.name == "input" && matches!(kind.as_str(), "hidden" | "submit" | "button" | "reset" | "image") {
+        // these name themselves, or aren't seen
+        if e.name == "input" && matches!(kind.as_str(), "hidden" | "submit" | "reset") {
+            return;
+        }
+        let len = e.name.len();
+        if e.name == "input" && matches!(kind.as_str(), "button" | "image") {
+            let (code, message, text) = match kind.as_str() {
+                "image" => ("A11Y-001", "image button has no alt text", "alt"),
+                _ => ("A11Y-005", "button has no text", "value"),
+            };
+            if !a11y::is_labelled(e) && !e.arg(text).is_some_and(a11y::says_something) {
+                self.report(Diagnostic::error(code, message, e.pos, len).help(format!("add {text}: \"Search\"")));
+            }
             return;
         }
         let labelled = self.in_label > 0
-            || ["aria-label", "aria-labelledby", "title"].iter().any(|a| e.arg(a).is_some())
+            || a11y::is_labelled(e)
             || match e.arg("id") {
                 // an id from data could be any label's
                 Some(id) => static_text(id).is_none_or(|id| self.label_targets.iter().any(|t| t == id)),
@@ -396,11 +471,18 @@ impl<'a> Checker<'a> {
             let (event, modifiers) = name.split_once('.').unwrap_or((name, ""));
             // a click outside an element, like on the page around an open menu, isn't a click on it
             let outside = modifiers.split('.').any(|m| matches!(m, "outside" | "away"));
-            (matches!(event, "onclick" | "@click" | "x-on:click") && !outside)
+            // `@click.stop` alone does nothing by itself
+            let does_nothing = !modifiers.is_empty() && !e.arg(name).is_some_and(a11y::says_something);
+            (matches!(event, "onclick" | "@click" | "x-on:click") && !outside && !does_nothing)
                 || (matches!(event, "hx-get" | "hx-post" | "hx-put" | "hx-patch" | "hx-delete") && htmx_on_click())
         });
         let Some(handler) = handler else { return };
-        let role = e.arg("role").and_then(static_text).is_some_and(|r| ROLES.contains(&r));
+        let role = e.arg("role").and_then(static_text).unwrap_or_default();
+        // hidden from screen readers on purpose, like the dark layer behind a dialog, which has a button to close it
+        if self.silent > 0 || matches!(role, "presentation" | "none") {
+            return;
+        }
+        let role = ROLES.contains(&role);
         if role && e.arg("tabindex").is_some() {
             return;
         }
@@ -430,7 +512,16 @@ impl<'a> Checker<'a> {
                     .help(format!("use one of {}", FORM_METHODS.join(", "))),
             );
         }
-        if !contains_submit(&e.children, self.defs, 0) {
+        let sent_by_button = contains_submit(&e.children, self.defs, 0)
+            || e.arg("id").is_some_and(|id| match static_text(id) {
+                Some(id) => self.form_targets.iter().any(|t| t == id),
+                None => !self.form_targets.is_empty(),
+            });
+        // with no address to send it to, a script works with it, often while someone types
+        let scripted = e.main_or("action").is_none()
+            && method.as_deref() == Some("get")
+            && !contains_element(&e.children, "field");
+        if !sent_by_button && !scripted {
             self.report(
                 Diagnostic::warning("FORM-003", "form has no button to submit it", e.pos, len)
                     .help("add button \"Send\""),
@@ -452,23 +543,79 @@ impl<'a> Checker<'a> {
 
     fn video(&mut self, e: &Element) {
         let len = e.name.len();
-        if e.main_or("src").is_none() && !contains_element(&e.children, "source") {
+        // a script that finds the video by its id or data can set the source
+        let scripted = has_scripted_source(e)
+            || e.args.iter().filter_map(Arg::name).any(|name| name == "id" || name.starts_with("data-"));
+        if e.main_or("src").is_none() && !contains_element(&e.children, "source") && !scripted {
             self.report(
                 Diagnostic::error("SEM-004", "video has no source", e.pos, len)
                     .help("video(\"/clip.mp4\", captions: \"/clip.vtt\"), or source elements inside it"),
             );
         }
-        let captioned = e.arg("captions").is_some() || contains_element(&e.children, "track");
+        // a track without a kind has subtitles
+        let captioned = e.arg("captions").is_some()
+            || any_element(&e.children, &|t| {
+                t.name == "track"
+                    && t.arg("kind").and_then(static_text).is_none_or(|k| matches!(k, "captions" | "subtitles"))
+            });
         if !captioned && !e.flag("muted") {
             self.report(
                 Diagnostic::error("A11Y-003", "video has no captions", e.pos, len)
                     .help("add captions: \"/clip.vtt\"; a video without sound takes muted: true instead"),
             );
         }
+        self.autoplay(e);
+    }
+
+    fn autoplay(&mut self, e: &Element) {
         if e.flag("autoplay") && !e.flag("muted") {
             self.report(
-                Diagnostic::warning("A11Y-011", "video plays sound on its own", e.pos, len)
+                Diagnostic::warning("A11Y-011", format!("{} plays sound on its own", e.name), e.pos, e.name.len())
                     .help("add muted: true, or remove autoplay"),
+            );
+        }
+    }
+
+    /// A list says how many items it has, so everything directly in it is an item.
+    fn list(&mut self, e: &Element) {
+        if e.arg("role").is_some() {
+            return;
+        }
+        let stray = e.value.as_ref().map(|v| (v.pos, v.len, "text".to_string()));
+        let stray = stray.or_else(|| match a11y::not_an_item(&e.children)? {
+            Item::Text(v) => Some((v.pos, v.len, "text".to_string())),
+            Item::Element(c) => Some((c.pos, c.name.len(), format!("`{}`", c.name))),
+            _ => None,
+        });
+        if let Some((pos, len, what)) = stray {
+            self.report(
+                Diagnostic::warning("A11Y-017", format!("{what} directly in {}, which takes li", e.name), pos, len)
+                    .help("put it in an li; screen readers count the items of a list"),
+            );
+        }
+    }
+
+    /// A button in a link, or the other way round: browsers and screen readers each decide on their own which of the
+    /// two a click or a key means.
+    fn nested_control(&mut self, e: &Element) {
+        if let Some(outer) = self.control
+            && a11y::is_control(e)
+        {
+            let what = if outer == "a" { "a link" } else { "a button" };
+            self.report(
+                Diagnostic::warning("A11Y-020", format!("`{}` is inside {what}", e.name), e.pos, e.name.len())
+                    .help("put them next to each other; only one of the two can be pressed"),
+            );
+        }
+        if a11y::is_silent(e) && !a11y::is_unseen(e) && !e.flag("inert") && a11y::takes_focus(e) {
+            self.report(
+                Diagnostic::warning(
+                    "A11Y-016",
+                    format!("`{}` is hidden from screen readers, but Tab stops at it", e.name),
+                    e.pos,
+                    e.name.len(),
+                )
+                .help("add tabindex: -1, or remove aria-hidden"),
             );
         }
     }
@@ -654,6 +801,10 @@ impl<'a> Checker<'a> {
         for attr in spec.main.iter().chain(spec.attrs) {
             let Some((code, help)) = attr.required else { continue };
             let is_main = spec.main.as_ref().is_some_and(|m| m.name == attr.name);
+            // `img(data-src: ...)` gets its image from a script
+            if code == "SEM-004" && has_scripted_source(e) {
+                continue;
+            }
             if e.arg(attr.name).is_none() && !(is_main && e.main().is_some()) {
                 let message = format!("`{}` needs `{}`", e.name, attr.name);
                 self.report(Diagnostic::error(code, message, e.pos, e.name.len()).help(help));
@@ -729,7 +880,7 @@ impl<'a> Checker<'a> {
         let chain = layout_chain(defs, e.arg("layout"));
         let setting = |name: &str| e.arg(name).or_else(|| chain_setting(&chain, name));
         // search results show the description; a page kept out of them doesn't need one
-        let noindex = setting("robots").and_then(static_text).is_some_and(|r| r.contains("noindex"));
+        let noindex = setting("robots").and_then(static_text).is_some_and(is_noindex);
         if setting("description").is_none() && !noindex {
             self.report(
                 Diagnostic::error("SEO-001", "`page` needs `description`", e.pos, 4)
@@ -744,12 +895,13 @@ impl<'a> Checker<'a> {
             None => Some(""),
         };
         if let (Some(title), Some(suffix)) = (e.arg("title"), suffix)
+            && !noindex
             && let Some(text) = static_text(title)
             && let Some(d) = rules::title(&format!("{text}{suffix}"), (title.pos, title.len))
         {
             self.report(d);
         }
-        if let Some(v) = e.arg("description")
+        if let Some(v) = e.arg("description").filter(|_| !noindex)
             && let Some(d) = static_text(v).and_then(|text| rules::description(text, (v.pos, v.len)))
         {
             self.report(d);
@@ -763,8 +915,15 @@ impl<'a> Checker<'a> {
         // the page as it renders: layout, page content in its slot, components expanded
         let mut outline = Outline::default();
         let allowed = self.allowed.clone();
-        let mut walk =
-            Walk { slots: vec![], components: vec![], allowed, in_loop: false, branches: vec![], templates: 0 };
+        let mut walk = Walk {
+            slots: vec![],
+            components: vec![],
+            allowed,
+            in_loop: false,
+            branches: vec![],
+            templates: 0,
+            silent: 0,
+        };
         match chain.split_last() {
             Some((outermost, inner)) => {
                 walk.slots.push(&e.children);
@@ -824,20 +983,23 @@ impl<'a> Checker<'a> {
                     let level =
                         e.name.strip_prefix('h').and_then(|n| n.parse::<usize>().ok()).filter(|l| (1..=6).contains(l));
                     let place = Place { in_loop: walk.in_loop, branches: walk.branches.clone() };
-                    if let Some(level) = level {
+                    walk.silent += usize::from(a11y::is_silent(e));
+                    if let Some(level) = level.filter(|_| walk.silent == 0 && !a11y::is_unseen(e)) {
                         let allowed = walk.allowed.clone();
                         out.headings.push(Heading { level, pos: e.pos, allowed, place: place.clone() });
                     }
-                    // a template's content is a document of its own
                     if let Some(id) = e.arg("id").filter(|_| walk.templates == 0)
-                        && let Some(text) = static_text(id)
+                        && let Some(text) = static_text(id).filter(|id| !id.is_empty())
                     {
                         let allowed = walk.allowed.clone();
                         out.ids.push(IdUse { id: text.to_string(), pos: id.pos, len: id.len, allowed, place });
                     }
-                    walk.templates += usize::from(e.name == "template");
+                    // a template's content is a document of its own, and the ids in a drawing are for the drawing
+                    let own_ids = usize::from(e.name == "template" || html::is_foreign(&e.name));
+                    walk.templates += own_ids;
                     self.outline(&e.children, walk, out);
-                    walk.templates -= usize::from(e.name == "template");
+                    walk.templates -= own_ids;
+                    walk.silent -= usize::from(a11y::is_silent(e));
                 }
                 Item::For(f) => {
                     let was = std::mem::replace(&mut walk.in_loop, true);
@@ -892,10 +1054,16 @@ impl<'a> Checker<'a> {
     }
 
     fn unique_ids(&mut self, ids: &[IdUse]) {
+        let mut reported: Vec<&String> = vec![];
         for (i, id) in ids.iter().enumerate() {
             let message = if id.place.in_loop {
                 format!("id `{}` is inside a loop, so it repeats", id.id)
             } else if ids[..i].iter().any(|earlier| earlier.id == id.id && earlier.place.renders_with(&id.place)) {
+                // once is enough to say it
+                if reported.contains(&&id.id) {
+                    continue;
+                }
+                reported.push(&id.id);
                 format!("id `{}` is used more than once", id.id)
             } else {
                 continue;
@@ -909,6 +1077,7 @@ impl<'a> Checker<'a> {
     /// Checks every element gets.
     fn common(&mut self, e: &Element) {
         self.aria_role(e);
+        self.aria_words(e);
         if let Some(v) = e.arg("lang")
             && let Some(d) = static_text(v).and_then(|tag| rules::lang(tag, (v.pos, v.len)))
         {
@@ -933,6 +1102,29 @@ impl<'a> Checker<'a> {
                 self.attribute_security(e, name, &a.value);
             }
         }
+    }
+
+    /// A misspelled role or ARIA attribute does nothing, and nothing shows it.
+    fn aria_words(&mut self, e: &Element) {
+        const HELP: &str = "https://www.w3.org/TR/wai-aria-1.2/ lists them all";
+        for a in &e.args {
+            let Some(key) = &a.key else { continue };
+            if key.name.starts_with("aria-") && !a11y::ATTRIBUTES.contains(&key.name.as_str()) {
+                let d = Diagnostic::warning(
+                    "A11Y-019",
+                    format!("there's no ARIA attribute `{}`", key.name),
+                    key.pos,
+                    key.name.len(),
+                );
+                let close = suggest(&key.name, a11y::ATTRIBUTES.iter().copied());
+                self.report(d.help(close.map_or(HELP.into(), |c| format!("did you mean `{c}`?"))));
+            }
+        }
+        let Some(v) = e.arg("role") else { return };
+        let Some(role) = static_text(v).filter(|role| !role.trim().is_empty() && !a11y::is_role(role)) else { return };
+        let d = Diagnostic::warning("A11Y-019", format!("there's no ARIA role `{role}`"), v.pos, v.len);
+        let close = suggest(role, a11y::ROLES.iter().copied());
+        self.report(d.help(close.map_or(HELP.into(), |c| format!("did you mean `{c}`?"))));
     }
 
     /// A div or span is ignored by screen readers, so naming it or giving it a state needs a role.
@@ -1041,8 +1233,7 @@ impl<'a> Checker<'a> {
     }
 
     fn image(&mut self, e: &Element) {
-        // screen readers leave these out
-        if e.flag("decorative") || e.flag("hidden") || e.flag("aria-hidden") {
+        if e.flag("decorative") {
             return;
         }
         let Some(alt) = e.arg("alt") else {
@@ -1081,7 +1272,16 @@ impl<'a> Checker<'a> {
         };
         let Some(text) = static_text(v) else { return };
         let text = text.trim().trim_end_matches(['.', '!', '…', ':']).to_lowercase();
-        if !label && self.words.is_some_and(|w| w.vague_links.contains(&text.as_str())) {
+        if self.silent > 0 || self.unseen {
+            return;
+        }
+        // a longer title says the rest, and a link to /docs/link is called that
+        let explained = e.arg("title").is_some_and(|t| static_text(t).is_none_or(|t| t.trim().len() > text.len()))
+            || e.main_or("href").and_then(static_text).is_some_and(|href| {
+                let path = href.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/');
+                path.rsplit('/').next().is_some_and(|last| last.eq_ignore_ascii_case(&text))
+            });
+        if !label && !explained && self.words.is_some_and(|w| w.vague_links.contains(&text.as_str())) {
             return self.report(
                 Diagnostic::warning("A11Y-007", format!("link text `{text}` doesn't say where it goes"), v.pos, v.len)
                     .help("describe the target, e.g. a(\"/guide\") \"Read the setup guide\""),
@@ -1389,8 +1589,10 @@ struct Walk<'a> {
     in_loop: bool,
     /// The enclosing `if`s and which branch the walk is in.
     branches: Vec<(usize, bool)>,
-    /// How many HTML `template`s the walk is in.
+    /// How many HTML `template`s and drawings the walk is in.
     templates: usize,
+    /// How many elements around the walk are hidden from screen readers.
+    silent: usize,
 }
 
 struct Heading {
@@ -1417,7 +1619,7 @@ fn is_attribute_name(name: &str) -> bool {
 }
 
 /// The text of a string that doesn't read data, so it's known at compile time.
-fn static_text(v: &Value) -> Option<&str> {
+pub(crate) fn static_text(v: &Value) -> Option<&str> {
     v.as_str().filter(|text| !reads_data(text))
 }
 
@@ -1430,7 +1632,8 @@ fn is_heading(name: &str) -> bool {
 /// Whether the items hold a submit button, also inside components they call.
 fn contains_submit(items: &[Item], defs: &Defs, depth: usize) -> bool {
     any_element(items, &|e| {
-        let kind = e.arg("type").and_then(Value::as_str).unwrap_or_default();
+        let kind = e.arg("type").and_then(Value::as_str).unwrap_or_default().to_ascii_lowercase();
+        let kind = kind.as_str();
         let submits = match e.name.as_str() {
             "button" => !matches!(kind, "button" | "reset"),
             "input" => matches!(kind, "submit" | "image"),
@@ -1445,49 +1648,51 @@ fn contains_element(items: &[Item], name: &str) -> bool {
     any_element(items, &|e| e.name == name)
 }
 
-/// The ids that `label(for: ...)` elements name, in the file and in every component and layout.
-fn label_targets(items: &[Item], defs: &Defs) -> Vec<String> {
-    fn collect(items: &[Item], out: &mut Vec<String>) {
+/// The ids that elements point to, in the file and in every component and layout: `label(for: "email") "Email"`. A
+/// label without text names nothing.
+fn targets(items: &[Item], defs: &Defs, element: &str, attribute: &str) -> Vec<String> {
+    fn collect(items: &[Item], names: (&str, &str), out: &mut Vec<String>) {
         for item in items {
             match item {
                 Item::Element(e) => {
-                    if e.name == "label"
-                        && let Some(id) = e.arg("for").and_then(static_text)
+                    if e.name == names.0
+                        && (e.name != "label" || a11y::has_name(e))
+                        && let Some(id) = e.arg(names.1).and_then(static_text)
                     {
                         out.push(id.to_string());
                     }
-                    collect(&e.children, out);
+                    collect(&e.children, names, out);
                 }
-                Item::For(f) => collect(&f.body, out),
+                Item::For(f) => collect(&f.body, names, out),
                 Item::If(c) => {
-                    collect(&c.then, out);
-                    collect(&c.otherwise, out);
+                    collect(&c.then, names, out);
+                    collect(&c.otherwise, names, out);
                 }
-                Item::Component(def) | Item::Layout(def) => collect(&def.body, out),
+                Item::Component(def) | Item::Layout(def) => collect(&def.body, names, out),
                 _ => {}
             }
         }
     }
     let mut out = vec![];
-    collect(items, &mut out);
+    collect(items, (element, attribute), &mut out);
     for def in defs.components.values().chain(defs.layouts.values()) {
-        collect(&def.body, &mut out);
+        collect(&def.body, (element, attribute), &mut out);
     }
     out
 }
 
-/// Whether a link or button has a name for screen readers: its text, a label, or content with text or a described
-/// image in it. An icon alone, like a decorative image, names nothing.
-fn has_name(e: &Element) -> bool {
-    e.value.is_some()
-        || ["aria-label", "aria-labelledby", "title"].iter().any(|a| e.arg(a).is_some())
-        || e.children.iter().any(|item| match item {
-            Item::Element(c) if c.name == "img" => c.arg("alt").is_some() && !c.flag("decorative"),
-            // a component or slot can bring text that isn't known here
-            Item::Element(c) if is_name(&c.name) || c.name == "slot" => true,
-            Item::Element(c) => has_name(c),
-            _ => true,
-        })
+/// Whether a script brings the address of an image or video: `data-src`, or `:src` in Alpine.js and Vue. With a
+/// `srcset`, an image needs no `src`.
+fn has_scripted_source(e: &Element) -> bool {
+    e.args
+        .iter()
+        .filter_map(Arg::name)
+        .any(|name| name == "srcset" || (name != "src" && (name.ends_with("src") || name.ends_with("srcset"))))
+}
+
+/// Whether search engines are told to leave a page out.
+pub(crate) fn is_noindex(robots: &str) -> bool {
+    robots.to_ascii_lowercase().split(',').any(|rule| matches!(rule.trim(), "noindex" | "none"))
 }
 
 /// A place links jump to, not a link: `a(name: "prices")`.
@@ -1500,6 +1705,8 @@ fn is_anchor(e: &Element) -> bool {
 fn gives_link_context(e: &Element) -> bool {
     match e.name.as_str() {
         "li" | "tr" | "td" | "th" | "dd" => true,
+        // a link in a sentence has the sentence
+        "p" => e.children.iter().any(|item| matches!(item, Item::Text(v) if a11y::says_something(v))),
         "article" | "section" => any_element(&e.children, &|c| is_heading(&c.name)),
         _ => false,
     }

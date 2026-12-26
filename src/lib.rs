@@ -1,5 +1,6 @@
 //! Hypra: a strict markup language that compiles to HTML, Markdown, JSON and WebMCP tools.
 
+mod a11y;
 pub mod check;
 pub mod defs;
 pub mod diag;

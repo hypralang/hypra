@@ -546,3 +546,157 @@ fn what_nobody_hears_needs_no_text() {
     }
     assert_eq!(codes(&run("  a(\"/x\", id: \"prices\")")), ["A11Y-002"]);
 }
+
+/// Each body with the codes it should give, after the `h1`.
+fn each(cases: &[(&str, &[&str])]) {
+    for (body, expected) in cases {
+        assert_eq!(codes(&run(body)), *expected, "{body}");
+    }
+}
+
+#[test]
+fn an_empty_name_is_no_name() {
+    each(&[
+        (r#"a("/x", aria-label: "") { svg { path(d: "M0 0") } }"#, &["A11Y-002"]),
+        (r#"a("/x", title: " ")"#, &["A11Y-002"]),
+        (r#"a("/x") { span(aria-hidden: true) "x" }"#, &["A11Y-002"]),
+        (r#"a("/x", aria-label: "") "Trail shoes""#, &[]),
+        (r#"button(type: "button") { span " " }"#, &["A11Y-005"]),
+        (r#"button(type: "button", x-text: "label")"#, &[]),
+        (r#"label { input(name: "a") }"#, &["A11Y-015"]),
+        (r#"label(for: "a") input(id: "a")"#, &["A11Y-015"]),
+        (r#"label { "Size" input(name: "a") }"#, &[]),
+        (r#"input(type: "image", src: "/go.png")"#, &["A11Y-001"]),
+        (r#"input(type: "button")"#, &["A11Y-005"]),
+        (r#"input(type: "button", value: "Go")"#, &[]),
+        (r#"map(name: "m") { area(href: "/x", shape: "default") }"#, &["A11Y-001"]),
+        (r#"map(name: "m") { area(href: "/x", shape: "default", alt: "Trail shoes") }"#, &[]),
+    ]);
+}
+
+#[test]
+fn hidden_elements_need_no_name() {
+    each(&[
+        (r#"div(aria-hidden: true) { a("/x", tabindex: -1) { svg { path(d: "M0 0") } } }"#, &[]),
+        (r#"a("/x", style: "display: none")"#, &[]),
+        (r#"iframe("https://a.test/x", style: "display:none;visibility:hidden")"#, &[]),
+        (r#"div(aria-hidden: true) { iframe("https://a.test/x") } iframe("https://a.test/x")"#, &["A11Y-009"]),
+        (r#"h4(aria-hidden: true) "Decoration""#, &[]),
+        (r#"div(hidden: true) { a("/x") }"#, &["A11Y-002"]),
+    ]);
+}
+
+#[test]
+fn hidden_from_screen_readers_but_not_from_the_keyboard() {
+    each(&[
+        (r#"a("/x", aria-hidden: true) "x""#, &["A11Y-016"]),
+        (r#"button(type: "button", aria-hidden: "true") "x""#, &["A11Y-016"]),
+        (r#"a("/x", aria-hidden: true, tabindex: -1) "x""#, &[]),
+        (r#"a("/x", aria-hidden: true, hidden: true) "x""#, &[]),
+        (r#"button(type: "button", aria-hidden: true, disabled: true) "x""#, &[]),
+        (r#"div(aria-hidden: true) "x""#, &[]),
+    ]);
+}
+
+#[test]
+fn lists_hold_items() {
+    each(&[
+        (r#"ul { div "x" }"#, &["A11Y-017"]),
+        (r#"ol { "x" }"#, &["A11Y-017"]),
+        (r#"div { li "x" }"#, &["A11Y-017"]),
+        (r#"ul { for i in ["a", "b"] { li "{i}" } }"#, &[]),
+        (r#"ul(role: "tablist") { div(role: "tab", tabindex: 0) "x" }"#, &[]),
+        (r#"template { li "x" }"#, &[]),
+        (r#"for i in ["a"] { li "{i}" }"#, &[]),
+    ]);
+    let component = "component Row() { li \"x\" }";
+    assert_eq!(codes(&run_with("ul { Row() }", component, json!({}))), Vec::<&str>::new());
+}
+
+#[test]
+fn headings_have_text() {
+    each(&[("h2", &["A11Y-018"]), (r#"h2 { img("/x.png", alt: "Shoes") }"#, &[]), (r#"h2(hidden: true)"#, &[])]);
+}
+
+#[test]
+fn aria_is_spelled_right() {
+    each(&[
+        (r#"section(aria-labeledby: "x") { p "x" }"#, &["A11Y-019"]),
+        (r#"div(role: "buton") "x""#, &["A11Y-019"]),
+        (r#"div(role: "doc-tip") "x""#, &[]),
+        (r#"div(role: "image img", aria-label: "x") "x""#, &[]),
+    ]);
+    let result = run(r#"section(aria-labeledby: "x") { p "x" }"#);
+    assert_eq!(result.diagnostics[0].help.as_deref(), Some("did you mean `aria-labelledby`?"));
+}
+
+#[test]
+fn no_control_in_a_control() {
+    each(&[
+        (r#"a("/x") { "x" button(type: "button") "y" }"#, &["A11Y-020"]),
+        (r#"button(type: "button") { "x" a("/y") "y" }"#, &["A11Y-020"]),
+        (r#"button(type: "button") { "x" input(type: "hidden", name: "a") }"#, &[]),
+        (r#"a("/x") "x" button(type: "button") "y""#, &[]),
+    ]);
+}
+
+#[test]
+fn a_form_that_a_script_or_an_outside_button_sends() {
+    each(&[
+        (r#"form(method: "get") { input(aria-label: "Amount") }"#, &[]),
+        (r#"form("/search", method: "get") { input(name: "q", aria-label: "Search") }"#, &["FORM-003"]),
+        (
+            r#"form("/search", method: "get", id: "f") { input(name: "q", aria-label: "Search") } button(form: "f") "Go""#,
+            &[],
+        ),
+        (
+            r#"form("/search", method: "get", id: "f") { input(name: "q", aria-label: "Search") } button(form: "g") "Go""#,
+            &["FORM-003"],
+        ),
+    ]);
+}
+
+#[test]
+fn media_that_a_script_loads_and_captions_that_are_none() {
+    each(&[
+        (r#"img(data-src: "/x.png", alt: "Shoes")"#, &[]),
+        (r#"img(srcset: "/x.png 1x", alt: "Shoes")"#, &[]),
+        (r#"img(alt: "Shoes")"#, &["SEM-004"]),
+        (r#"video(id: "hero", muted: true)"#, &[]),
+        (r#"video("/x.mp4", controls: true) { track(kind: "chapters", src: "/x.vtt") }"#, &["A11Y-003"]),
+        (r#"video("/x.mp4", controls: true) { track(src: "/x.vtt") }"#, &[]),
+        (r#"audio(src: "/x.mp3", autoplay: true)"#, &["A11Y-011"]),
+    ]);
+}
+
+#[test]
+fn links_that_are_explained() {
+    each(&[
+        (r#"a("/news", title: "More news about shoes") "More""#, &[]),
+        (r#"a("/news", title: "More") "More""#, &["A11Y-007"]),
+        (r#"a("/docs/link") "Link""#, &[]),
+        (r#"p { "Made with " a("/a") "yeast" } p { "Bread needs " a("/b") "yeast" }"#, &[]),
+        (r#"a("/a") "yeast" a("/b") "yeast""#, &["A11Y-013"]),
+    ]);
+}
+
+#[test]
+fn an_id_is_reported_once_and_drawings_have_their_own() {
+    each(&[
+        (r#"p(id: "a") "x" p(id: "a") "x" p(id: "a") "x""#, &["SEM-012"]),
+        (r#"svg { path(id: "a", d: "M0 0") } svg { path(id: "a", d: "M0 0") }"#, &[]),
+    ]);
+}
+
+#[test]
+fn a_page_search_engines_leave_out_needs_no_search_result() {
+    for robots in ["noindex", "NOINDEX, follow", "none"] {
+        let page = format!("page(title: \"T\", description: \"Short\", robots: \"{robots}\") {{ h1 \"x\" }}");
+        assert_eq!(codes(&compile(&page, &json!({}), "p")), Vec::<&str>::new(), "{robots}");
+    }
+    let from_data =
+        "page(title: \"T\", description: \"{d}\", robots: \"noindex\") {\n  props(d: String)\n  h1 \"x\"\n}";
+    assert_eq!(codes(&compile(from_data, &json!({ "d": "Short" }), "p")), Vec::<&str>::new());
+    let shown = "page(title: \"T\", description: \"Short\", robots: \"index\") { h1 \"x\" }";
+    assert_eq!(codes(&compile(shown, &json!({}), "p")), ["SEO-006"]);
+}

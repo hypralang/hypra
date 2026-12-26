@@ -15,6 +15,13 @@ pub struct Checked {
 pub fn check(html: &str) -> Checked {
     let converted = convert(html);
     let found = crate::compile_with("page.hypra", &json!({}), &|_| Ok(converted.source.clone())).diagnostics;
+    // Hypra writes a language itself, so only HTML can go without
+    let unsaid = (converted.whole && !converted.has_lang).then(|| {
+        let tag = converted.places.first().map(|(_, tag)| *tag).unwrap_or_default();
+        let pos = Pos { file: 0, line: tag.line, col: tag.col };
+        Diagnostic::warning("SEM-013", "page doesn't say its language", pos, tag.len.max(1))
+            .help("add it to the html tag, like <html lang=\"en\">; screen readers pick their voice from it")
+    });
     let mut diagnostics: Vec<Diagnostic> = found
         .into_iter()
         // a piece of a page has no title, description or h1 to look for
@@ -26,6 +33,7 @@ pub fn check(html: &str) -> Checked {
             in_html_words(Diagnostic { pos, len: tag.len.max(1), ..d })
         })
         .collect();
+    diagnostics.extend(unsaid);
     diagnostics.sort_by_key(|d| (d.pos.line, d.pos.col));
     let notes = converted.notes.into_iter().filter(|n| n.line > 0).collect();
     Checked { diagnostics, notes }
@@ -47,6 +55,11 @@ fn in_html_words(mut d: Diagnostic) -> Diagnostic {
             "use <button type=\"button\"> or a link; if it has to stay, add role=\"button\" and tabindex=\"0\", and handle Enter and Space"
         }
         "A11Y-015" => "add <label for=\"...\"> with the control's id, or aria-label=\"...\"",
+        "A11Y-016" => "add tabindex=\"-1\", or remove aria-hidden",
+        "A11Y-017" if d.message.contains("inside") => {
+            "put it directly in a <ul> or <ol>, so screen readers say how many items there are"
+        }
+        "A11Y-017" => "put it in an <li>; screen readers count the items of a list",
         "FORM-003" => "add <button>Send</button>",
         "SEC-001" => "listen for the event in a script",
         "SEC-003" => "javascript:, vbscript: and data:text/html URLs run code; use a button and a script",
