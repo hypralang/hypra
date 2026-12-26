@@ -67,7 +67,7 @@ It started with **one sack** of flour.
 - The list is sorted by `order` when every item has one, or with the newest first when every item has a `date`, and by
   file name otherwise.
 - A field that only some items have is empty in the others, so `if post.image { ... }` works.
-- `draft: true` leaves an item out of the site; `hypra dev` still shows it.
+- `draft: true` leaves an item out of the site; `hypra dev` still shows it. Any value but `true` or `false` is an error.
 
 Two names are special: `site`, from `data/site.json`, describes the site, and `path` is the address of the page being
 built, like `/about/`. A layout can use both:
@@ -99,7 +99,7 @@ page(title: "{post.title}", description: "{post.description}") {
 }
 ```
 
-Link to them with the item's `url`: `for post in posts { a(post.url) "{post.title}" }`. The list can also be a JSON file,
+Each list has one such file. Link to its pages with the item's `url`: `for post in posts { a(post.url) "{post.title}" }`. The list can also be a JSON file,
 like `data/posts.json`, whose items each have a `slug`.
 
 ## What's built

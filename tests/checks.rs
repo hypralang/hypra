@@ -125,6 +125,8 @@ fn raw_html_from_data_warns() {
     let data = json!({ "c": { "body": "<b>hi</b>" } });
     assert_eq!(codes(&run_with("  props(c: C)\n  raw \"{c.body}\"", "", data)), ["SEC-002"]);
     assert_eq!(codes(&run("  raw \"<hr>\"")), Vec::<&str>::new());
+    let markdown = "  props(c: C)\n  raw(markdown: c.body) \"<hr>\"";
+    assert_eq!(codes(&run_with(markdown, "", json!({ "c": { "body": "x" } }))), ["SEC-002"]);
 }
 
 #[test]

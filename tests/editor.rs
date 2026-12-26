@@ -141,3 +141,16 @@ fn renames() {
     assert!(rename(1, 6, "x").is_err());
     assert_eq!(rename(4, 9, "item").unwrap().len(), 4);
 }
+
+#[test]
+fn a_page_reads_what_its_layout_declares() {
+    let load = |path: &str| match path {
+        "page.hypra" => {
+            Ok("use \"site.hypra\"\n\npage(layout: Site, title: \"{site.name}\") {\n  h1 \"Hi\"\n}\n".to_string())
+        }
+        "site.hypra" => Ok("layout Site {\n  props(site: Site)\n  slot\n}\n".to_string()),
+        _ => Err("not found".to_string()),
+    };
+    let found = editor::definition("page.hypra", 3, 29, &load);
+    assert_eq!(found, location("site.hypra", 2, 9, 4));
+}

@@ -1,6 +1,7 @@
 //! What a site's pages read: the files in `data/`. `data/team.json` is the data `team`; a folder is a list, so
 //! `data/posts/` with a Markdown file per post is `posts`. Markdown is checked like a page: an image needs alt text.
 
+use super::links::tags;
 use super::{Message, shown};
 use crate::diag::Diagnostic;
 use crate::ir::display;
@@ -46,6 +47,16 @@ pub fn load(root: &Path, drafts: bool, messages: &mut Vec<Message>) -> Map<Strin
             list(&path, drafts, messages)
         } else if matches!(kind.as_str(), "json" | "md") {
             match item(&path, &kind, messages) {
+                // a list in one file has drafts and slugs like one in a folder
+                Some(Json::Array(mut items)) => {
+                    for fields in items.iter_mut().filter_map(Json::as_object_mut) {
+                        slug_as_text(fields);
+                    }
+                    items.retain(|item| {
+                        !item.as_object().is_some_and(|fields| is_draft(fields, &path, messages)) || drafts
+                    });
+                    Json::Array(items)
+                }
                 Some(value) => value,
                 None => continue,
             }
@@ -72,6 +83,26 @@ pub fn load(root: &Path, drafts: bool, messages: &mut Vec<Message>) -> Map<Strin
         }
     }
     data
+}
+
+/// `slug: 2024` is the address `2024`, though it reads as a number.
+fn slug_as_text(fields: &mut Map<String, Json>) {
+    if let Some(slug) = fields.get_mut("slug").filter(|slug| slug.is_number()) {
+        *slug = json!(display(slug));
+    }
+}
+
+/// Whether an item is a draft. Anything but true or false is an error: guessing could publish it.
+fn is_draft(fields: &Map<String, Json>, path: &Path, messages: &mut Vec<Message>) -> bool {
+    match fields.get("draft") {
+        None | Some(Json::Null) => false,
+        Some(Json::Bool(draft)) => *draft,
+        Some(other) => {
+            let message = format!("`draft` is {other}, which is neither true nor false");
+            messages.push(Message::error(message, shown(path), "write draft: true, or leave it out"));
+            true
+        }
+    }
 }
 
 /// A folder's files and subfolders in order, without hidden ones; no folder is no files.
@@ -103,6 +134,7 @@ fn parts(path: &Path) -> (String, String) {
 /// the order of their names. An item without a field that another one has gets it empty, so pages can ask `if post.image`.
 fn list(folder: &Path, drafts: bool, messages: &mut Vec<Message>) -> Json {
     let mut items: Vec<Map<String, Json>> = vec![];
+    let mut names: Vec<String> = vec![];
     for path in entries(folder, messages) {
         let (name, kind) = parts(&path);
         if path.is_dir() || !matches!(kind.as_str(), "json" | "md") {
@@ -122,7 +154,17 @@ fn list(folder: &Path, drafts: bool, messages: &mut Vec<Message>) -> Json {
             ));
             continue;
         };
-        if fields.get("draft") == Some(&json!(true)) && !drafts {
+        slug_as_text(&mut fields);
+        if let Some(date) = fields.get("date").filter(|d| !d.is_null() && !d.as_str().is_some_and(is_date)) {
+            messages.push(Message::error(format!("{date} isn't a date"), shown(&path), "write it like 2026-12-26"));
+        }
+        // a draft's fields count too, so a page that works in the preview works when the draft is left out
+        for name in fields.keys() {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        if is_draft(&fields, &path, messages) && !drafts {
             continue;
         }
         fields.entry("slug").or_insert_with(|| json!(name));
@@ -135,12 +177,6 @@ fn list(folder: &Path, drafts: bool, messages: &mut Vec<Message>) -> Json {
             continue;
         }
         items.push(fields);
-    }
-    let mut names: Vec<String> = vec![];
-    for name in items.iter().flat_map(|item| item.keys()) {
-        if !names.contains(name) {
-            names.push(name.clone());
-        }
     }
     for item in &mut items {
         for name in &names {
@@ -309,8 +345,8 @@ fn scalar(text: &str) -> Result<Json, String> {
     // a comment after a value
     let text = text.split_once(" #").map_or(text, |(value, _)| value.trim_end());
     Ok(match text {
-        "true" => json!(true),
-        "false" => json!(false),
+        "true" | "True" | "TRUE" => json!(true),
+        "false" | "False" | "FALSE" => json!(false),
         "null" | "~" => Json::Null,
         // a number stays one only if it prints the way it's written, so 007 and 1.50 are text
         _ => match serde_json::from_str::<Json>(text) {
@@ -399,6 +435,12 @@ fn inside(events: &[(Event, std::ops::Range<usize>)], ends: impl Fn(&TagEnd) -> 
             Event::End(end) if ends(end) => break,
             Event::Text(t) | Event::Code(t) => text.push_str(t),
             Event::SoftBreak | Event::HardBreak => text.push(' '),
+            // an image or icon written in HTML names itself
+            Event::InlineHtml(html) => {
+                for tag in tags(html) {
+                    text.push_str(tag.attr("aria-label").or(tag.attr("alt")).unwrap_or_default());
+                }
+            }
             _ => {}
         }
     }

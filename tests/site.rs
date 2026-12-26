@@ -148,6 +148,19 @@ fn mistakes_are_errors_and_say_where() {
             &[("public/a", "x"), ("pages/a.hypra", &index)],
             &["`a` is a file, and the folder of `a/index.html`"],
         ),
+        ("draft", &[("data/posts/a.md", "---\ndraft: yes\n---\n")], &["neither true nor false", "data/posts/a.md"]),
+        ("draft-list", &[("data/posts.json", "[{\"draft\": \"true\"}]")], &["neither true nor false"]),
+        ("json-date", &[("data/posts/a.json", "{\"date\": \"2026-1-5\"}")], &["isn't a date", "data/posts/a.json"]),
+        (
+            "list-date",
+            &[("pages/posts/[post].hypra", POST), ("data/posts.json", "[{\"slug\": \"a\", \"date\": \"May\"}]")],
+            &["the date \"May\""],
+        ),
+        (
+            "two-routes",
+            &[("pages/de/posts/[post].hypra", POST), ("pages/en/posts/[post].hypra", POST), ("data/posts/a.md", "x")],
+            &["pages/de/posts/[post].hypra already makes the pages of `posts`"],
+        ),
         ("url", &[("data/site.json", "{\"url\": \"https://example.com/blog\"}")], &["the root of its domain"]),
         ("prop", &[("pages/x.hypra", &page("team: List", ""))], &["TYPE-001", "add data/team.json"]),
     ] {
@@ -159,6 +172,73 @@ fn mistakes_are_errors_and_say_where() {
             assert!(said(&built).contains(part), "{name}: no `{part}` in\n{}", said(&built));
         }
     }
+}
+
+#[test]
+fn drafts_stay_out_however_they_are_written() {
+    let list =
+        page("posts: List", "  for post in posts { if post.image { p \"image\" } a(post.url) \"{post.title}\" }");
+    let own = "{\"title\": \"Own\", \"url\": \"https://other.example/\", \"html\": \"\", \"markdown\": \"\"}";
+    let root = folder(
+        "drafts",
+        &[
+            ("pages/index.hypra", &list),
+            ("pages/posts/[post].hypra", POST),
+            ("data/posts/secret.md", "---\ntitle: Secret\ndraft: True\nimage: /x.jpg\n---\n"),
+            ("data/posts/year.md", "---\ntitle: Year\nslug: 2024\n---\n[<img src=\"/\" alt=\"Home\">](/)\n"),
+            ("data/posts/own.json", own),
+        ],
+    );
+    let built = site::build(&root, None, false);
+    assert_eq!(said(&built), "");
+    assert!(!text(&built, "llms.txt").contains("Secret") && !built.files.contains_key("posts/secret/index.html"));
+    // a url one item has doesn't empty the others'
+    let index = text(&built, "index.html");
+    assert!(index.contains("href=\"/posts/2024/\"") && index.contains("href=\"https://other.example/\""), "{index}");
+
+    let one = "[{\"slug\": \"a\", \"title\": \"A\", \"draft\": true}, \
+               {\"slug\": 7, \"title\": \"B\", \"html\": \"\", \"markdown\": \"\"}]";
+    let root = folder("drafts-json", &[("pages/posts/[post].hypra", POST), ("data/posts.json", one)]);
+    let built = site::build(&root, None, false);
+    assert_eq!((said(&built).as_str(), built.pages), ("", 1));
+    assert!(built.files.contains_key("posts/7/index.html"));
+}
+
+#[test]
+fn a_feed_is_where_its_address_says() {
+    let post = "---\ntitle: A\ndate: 2026-01-01\n---\n";
+    let root = folder("feed", &[("pages/über/posts/[post].hypra", POST), ("data/posts/a.md", post)]);
+    let built = site::build(&root, Some("https://example.com"), false);
+    assert!(text(&built, "über/posts/feed.xml").contains("https://example.com/%C3%BCber/posts/feed.xml"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_public_file_stops_the_build() {
+    let root = folder("unreadable", &[("pages/index.hypra", &page("", "")), ("public/a.txt", "x")]);
+    std::os::unix::fs::symlink("nowhere", root.join("public/z.pdf")).unwrap();
+    let built = site::build(&root, None, false);
+    assert!(built.errors() == 1 && said(&built).contains("public/z.pdf"), "{}", said(&built));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_that_cant_be_removed_is_tried_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = folder("stuck", &[("pages/index.hypra", &page("", "")), ("pages/old.hypra", &page("", ""))]);
+    let (out, old) = (root.join("dist"), root.join("dist/old"));
+    site::write(&site::build(&root, None, false), &out).unwrap();
+    fs::remove_file(root.join("pages/old.hypra")).unwrap();
+    let built = site::build(&root, None, false);
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o555)).unwrap();
+    // root ignores permissions, so there it's removed the first time
+    let first = site::write(&built, &out);
+    assert!(first.is_err() || !old.exists());
+    if old.exists() {
+        fs::set_permissions(&old, fs::Permissions::from_mode(0o755)).unwrap();
+        site::write(&built, &out).unwrap();
+    }
+    assert!(!old.exists());
 }
 
 #[test]

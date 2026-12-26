@@ -3,7 +3,7 @@
 //! component parameters and loop variables. A definition refers to itself, so it can be renamed and its references
 //! found from where it's written.
 
-use crate::defs::{Defs, param_name};
+use crate::defs::{Defs, layout_chain, param_name};
 use crate::lexer::Pos;
 use crate::parser::{
     Arg, Braces, Def, Element, Item, Piece, Value, ValueKind, elements_named, is_name, piece_pos, pieces,
@@ -59,14 +59,14 @@ pub fn mentions(items: &[Item], defs: &Defs) -> Vec<Mention> {
     finder.found
 }
 
-struct Finder<'a, 'd> {
+struct Finder<'d> {
     defs: &'d Defs<'d>,
     /// Data names in scope and where they're defined, innermost last.
-    scopes: Vec<(&'a str, Pos)>,
+    scopes: Vec<(String, Pos)>,
     found: Vec<Mention>,
 }
 
-impl<'a> Finder<'a, '_> {
+impl Finder<'_> {
     fn add(&mut self, pos: Pos, len: usize, hit: Hit) {
         self.found.push(Mention { pos, len, hit });
     }
@@ -80,8 +80,8 @@ impl<'a> Finder<'a, '_> {
     /// A data name like `product.name` written at `pos`: its first part refers to where `product` is defined.
     fn data(&mut self, path: &str, pos: Pos) {
         let first = path.split('.').next().unwrap_or_default();
-        if let Some(&(name, defined)) = self.scopes.iter().rev().find(|(name, _)| *name == first) {
-            let len = name.chars().count();
+        if let Some(&(_, defined)) = self.scopes.iter().rev().find(|(name, _)| name == first) {
+            let len = first.chars().count();
             self.add(pos, len, Hit::Name(Target::At(defined, len)));
         }
     }
@@ -90,7 +90,7 @@ impl<'a> Finder<'a, '_> {
         self.add(def.name_pos, def.name.chars().count(), Hit::Name(Target::At(def.name_pos, def.name.chars().count())));
     }
 
-    fn items(&mut self, items: &'a [Item]) {
+    fn items(&mut self, items: &[Item]) {
         for item in items {
             match item {
                 Item::Use(path) => {
@@ -110,10 +110,11 @@ impl<'a> Finder<'a, '_> {
                             let pos = param.key.as_ref().map_or(param.value.pos, |k| k.pos);
                             if let Some(name) = param_name(param) {
                                 self.definition(name, pos);
-                                self.scopes.push((name, pos));
+                                self.scopes.push((name.to_string(), pos));
                             }
                         }
                     } else {
+                        self.layout_props(def.params.iter().find(|p| p.name() == Some("layout")).map(|p| &p.value));
                         self.props(&def.body);
                         self.settings(&def.params);
                     }
@@ -126,7 +127,7 @@ impl<'a> Finder<'a, '_> {
                     self.add(f.pos, 3, Hit::Statement("for"));
                     self.value(&f.list);
                     self.definition(&f.var, f.var_pos);
-                    self.scopes.push((&f.var, f.var_pos));
+                    self.scopes.push((f.var.clone(), f.var_pos));
                     self.items(&f.body);
                     self.scopes.pop();
                 }
@@ -140,7 +141,7 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    fn element(&mut self, e: &'a Element) {
+    fn element(&mut self, e: &Element) {
         let len = e.name.chars().count();
         let component = if is_name(&e.name) { self.defs.components.get(&e.name).copied() } else { None };
         match component {
@@ -162,6 +163,7 @@ impl<'a> Finder<'a, '_> {
         // the props of a page are in scope everywhere in it, also before they're declared
         let declared = self.scopes.len();
         if e.name == "page" {
+            self.layout_props(e.arg("layout"));
             self.props(&e.children);
         }
         if e.name == "props" {
@@ -179,15 +181,22 @@ impl<'a> Finder<'a, '_> {
         self.scopes.truncate(declared);
     }
 
+    /// Brings what the named layout and those around it declare into scope: a page can read it too.
+    fn layout_props(&mut self, layout: Option<&Value>) {
+        for def in layout_chain(self.defs, layout).iter().rev() {
+            self.props(&def.body);
+        }
+    }
+
     /// Brings the names a page or layout declares with `props` into scope.
-    fn props(&mut self, items: &'a [Item]) {
+    fn props(&mut self, items: &[Item]) {
         for key in elements_named([items], "props").into_iter().flat_map(|p| &p.args).filter_map(|a| a.key.as_ref()) {
-            self.scopes.push((&key.name, key.pos));
+            self.scopes.push((key.name.clone(), key.pos));
         }
     }
 
     /// Arguments, where `layout: Shop` names a layout and `type: Email` a field type.
-    fn settings(&mut self, args: &'a [Arg]) {
+    fn settings(&mut self, args: &[Arg]) {
         for arg in args {
             match (arg.name(), &arg.value.kind) {
                 (Some("layout"), ValueKind::Name(name)) => {
@@ -204,7 +213,7 @@ impl<'a> Finder<'a, '_> {
         }
     }
 
-    fn value(&mut self, value: &'a Value) {
+    fn value(&mut self, value: &Value) {
         match &value.kind {
             ValueKind::Path(path) => self.data(path, value.pos),
             ValueKind::Str(text) => {

@@ -298,12 +298,16 @@ impl<'a> Checker<'a> {
                 );
             }
             "video" => self.video(e),
-            "raw" if e.value.as_ref().and_then(Value::as_str).is_some_and(reads_data) => {
-                let v = e.value.as_ref().expect("checked above");
-                self.report(
-                    Diagnostic::warning("SEC-002", "raw HTML from data isn't escaped", v.pos, v.len)
-                        .help("only use trusted HTML here; p \"{...}\" escapes it"),
-                );
+            "raw" => {
+                let from_data = |v: &&Value| v.as_path().is_some() || v.as_str().is_some_and(reads_data);
+                let html = e.value.as_ref().filter(from_data).map(|v| (v, "HTML"));
+                // Markdown isn't escaped either, and agents read it; one warning covers both
+                if let Some((v, kind)) = html.or(e.arg("markdown").filter(from_data).map(|v| (v, "Markdown"))) {
+                    self.report(
+                        Diagnostic::warning("SEC-002", format!("raw {kind} from data isn't escaped"), v.pos, v.len)
+                            .help(format!("only use trusted {kind} here; p \"{{...}}\" escapes it")),
+                    );
+                }
             }
             "button" if !has_name(e) => {
                 self.report(

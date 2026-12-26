@@ -115,6 +115,9 @@ pub fn build(root: &Path, url: Option<&str>, drafts: bool) -> Site {
     let public = root.join("public");
     for (name, file) in walk(&public, &mut site.messages) {
         let from = shown(&file);
+        if let Err(e) = fs::File::open(&file) {
+            site.messages.push(Message::error(format!("can't read the file: {e}"), &from, "check that it's there"));
+        }
         site.add(name, File::Copy(file), &from);
     }
 
@@ -126,7 +129,10 @@ pub fn build(root: &Path, url: Option<&str>, drafts: bool) -> Site {
         {
             for item in items.iter_mut().filter_map(Json::as_object_mut) {
                 let slug = item.get("slug").and_then(Json::as_str).unwrap_or_default().to_string();
-                item.entry("url").or_insert_with(|| json!(address(&route.segments, Some(&slug))));
+                // empty when only other items name one of their own
+                if item.get("url").is_none_or(Json::is_null) {
+                    item.insert("url".into(), json!(address(&route.segments, Some(&slug))));
+                }
             }
         }
     }
@@ -178,7 +184,7 @@ fn origin(data: &mut Map<String, Json>, messages: &mut Vec<Message>) -> Option<S
 
 /// The pages in `pages/`, with lists checked to exist.
 fn routes(root: &Path, data: &Map<String, Json>, messages: &mut Vec<Message>) -> Vec<Route> {
-    let mut routes = vec![];
+    let mut routes: Vec<Route> = vec![];
     for (name, file) in walk(&root.join("pages"), messages) {
         let Some(name) = name.strip_suffix(".hypra") else { continue };
         // components and layouts are built by the pages that use them
@@ -192,7 +198,19 @@ fn routes(root: &Path, data: &Map<String, Json>, messages: &mut Vec<Message>) ->
         let mut each = None;
         if let Some(item) = last.strip_prefix('[').and_then(|n| n.strip_suffix(']')) {
             match list_for(item, &segments, data) {
-                Ok(list) => each = Some((item.to_string(), list)),
+                Ok(list) => {
+                    // an item has one address, which lists link to
+                    let other = routes.iter().find(|r| r.each.as_ref().is_some_and(|(_, l)| *l == list));
+                    if let Some(other) = other {
+                        messages.push(Message::error(
+                            format!("{} already makes the pages of `{list}`", shown(&other.file)),
+                            shown(&file),
+                            "give this folder a name and a list of its own in data/",
+                        ));
+                        continue;
+                    }
+                    each = Some((item.to_string(), list));
+                }
                 Err((message, help)) => {
                     messages.push(Message::error(message, shown(&file), help));
                     continue;
@@ -235,7 +253,17 @@ fn list_for(item: &str, folders: &[String], data: &Map<String, Json>) -> Result<
             .iter()
             .find(|i| !i.get("slug").and_then(Json::as_str).is_some_and(|slug| is_slug(slug) && slug != "index"))
         {
-            None => Ok(list.clone()),
+            None => match items
+                .iter()
+                .filter_map(|i| i.get("date"))
+                .find(|d| !d.is_null() && !d.as_str().is_some_and(content::is_date))
+            {
+                Some(date) => Err((
+                    format!("an item of `{list}` has the date {date}, which isn't one"),
+                    "write it like 2026-12-26".to_string(),
+                )),
+                None => Ok(list.clone()),
+            },
             Some(item) => {
                 let slug = item.get("slug").map_or("no slug".to_string(), |s| format!("the slug {s}"));
                 Err((
@@ -434,7 +462,7 @@ fn lists(site: &mut Site, entries: &[Entry], origin: Option<&str>, about: &Json)
             // the page that lists them: the folder's own, or else the home page
             let home = if listed.iter().any(|e| e.url == list) { list } else { "/" };
             found.push((
-                format!("{}feed.xml", &list[1..]),
+                format!("{}feed.xml", decoded(&list[1..])),
                 feed(name, &format!("{origin}{list}feed.xml"), &format!("{origin}{home}"), origin, &posts),
             ));
         }
@@ -580,7 +608,12 @@ pub fn write(site: &Site, out: &Path) -> io::Result<()> {
             continue;
         }
         let path = out.join(name);
-        let _ = fs::remove_file(&path);
+        // the old list stays until its files are gone, so the next build tries again
+        if let Err(e) = fs::remove_file(&path)
+            && fs::symlink_metadata(&path).is_ok()
+        {
+            return Err(io::Error::new(e.kind(), format!("can't remove {}: {e}", path.display())));
+        }
         // and the folders that are empty now
         for folder in path.ancestors().skip(1).take_while(|f| *f != out) {
             if fs::remove_dir(folder).is_err() {
