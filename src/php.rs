@@ -100,6 +100,7 @@ impl Writer<'_> {
                         (Channel::Md, Escape::MarkdownCode) => "mdCode",
                         (Channel::Md, Escape::MarkdownFence) => "mdFence",
                         (Channel::Md, Escape::Json) => "mdJson",
+                        (Channel::Md, Escape::Raw) => "mdRaw",
                         (to, escape) => unreachable!("lowering never writes {escape:?} to {to:?}"),
                     };
                     self.line(&format!("$c->{method}({});", self.expr(expr)));

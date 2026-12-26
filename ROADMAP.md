@@ -10,6 +10,7 @@ say so in an [issue](https://github.com/hypralang/hypra/issues): that moves it u
 
 ## Later
 
+- Sites: images resized when they're built, and code highlighted in Markdown
 - Link and alt text checks in more languages
 - The extension on the Visual Studio Marketplace; it's on Open VSX today
 

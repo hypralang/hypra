@@ -125,6 +125,8 @@ fn raw_html_from_data_warns() {
     let data = json!({ "c": { "body": "<b>hi</b>" } });
     assert_eq!(codes(&run_with("  props(c: C)\n  raw \"{c.body}\"", "", data)), ["SEC-002"]);
     assert_eq!(codes(&run("  raw \"<hr>\"")), Vec::<&str>::new());
+    let markdown = "  props(c: C)\n  raw(markdown: c.body) \"<hr>\"";
+    assert_eq!(codes(&run_with(markdown, "", json!({ "c": { "body": "x" } }))), ["SEC-002"]);
 }
 
 #[test]
@@ -162,8 +164,12 @@ fn allow_with_an_unknown_rule_warns() {
 #[test]
 fn every_rule_code_is_listed() {
     let mut used = std::collections::BTreeSet::new();
-    for file in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
-        let path = file.unwrap().path();
+    let mut paths = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+    while let Some(path) = paths.pop() {
+        if path.is_dir() {
+            paths.extend(std::fs::read_dir(path).unwrap().map(|file| file.unwrap().path()));
+            continue;
+        }
         // diag.rs holds the list itself
         if path.ends_with("diag.rs") {
             continue;

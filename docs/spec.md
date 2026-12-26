@@ -137,6 +137,17 @@ page(title: "{post.title}", description: "{post.summary}") {
 }
 ```
 
+A layout can declare data of its own, like the signed-in user its header shows. Every page that uses the layout then
+needs that data, without declaring it again:
+
+```hypra
+layout Shop(title_suffix: " | Shop") {
+  props(user: User)
+  header { if user { p "Hello {user.name}" } else { a("/login") "Log in" } }
+  main { slot }
+}
+```
+
 Type names are capitalized and document the data; any capitalized word works (`Post`, `User`, `List` for a list).
 They aren't checked against the data.
 
@@ -443,7 +454,8 @@ stop the build, but fix it unless there's a reason (then use `allow`).
 
 ## Escape hatches
 
-- `raw "<marquee>Sale</marquee>"` writes HTML as-is.
+- `raw "<marquee>Sale</marquee>"` writes HTML as-is. It isn't in the page's Markdown, unless `markdown` says what goes
+  there: `raw(markdown: post.markdown) "{post.html}"`, for text that's written in Markdown to begin with.
 - `allow("SEO-003") "reason"` turns one rule off for the element right after it, so put it directly before the
   element that breaks the rule. The reason is required:
 

@@ -160,3 +160,27 @@ fn a_layout_cant_end_up_inside_itself() {
     let codes: Vec<&str> = result.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert_eq!(codes, ["LAYOUT-005", "LAYOUT-005"]);
 }
+
+#[test]
+fn a_layout_declares_its_own_data() {
+    let src = r#"layout Site {
+  props(user: User, lang: Text)
+  header { p "Hello {user.name}" }
+  main { slot }
+}
+
+page(layout: Site, title: "Home", description: "A test page with a description long enough for search results.") {
+  props(user: User)
+  h1 "Home of {user.name}"
+}
+"#;
+    let load = |_: &str| Ok(src.to_string());
+    let data = serde_json::json!({ "user": { "name": "Ada" }, "lang": "en" });
+    let built = hypra::compile_with("page.hypra", &data, &load);
+    assert!(built.diagnostics.is_empty(), "{:?}", built.diagnostics);
+    let html = built.output.unwrap().html;
+    assert!(html.contains("Hello Ada") && html.contains("Home of Ada"), "{html}");
+    // left out, it's missing like a page's own
+    let missing = hypra::compile_with("page.hypra", &serde_json::json!({ "user": { "name": "Ada" } }), &load);
+    assert_eq!(missing.diagnostics.iter().map(|d| d.code.as_str()).collect::<Vec<_>>(), ["TYPE-001"]);
+}

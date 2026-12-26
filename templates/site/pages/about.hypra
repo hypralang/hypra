@@ -1,0 +1,6 @@
+use "../layouts/site.hypra"
+
+page(layout: Site, title: "About", description: "Who writes this site, what it's about, and how to get in touch with a question.") {
+  h1 "About"
+  p "Say who you are and what this site is for."
+}

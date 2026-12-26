@@ -18,6 +18,8 @@ pub mod nav;
 pub mod parser;
 pub mod php;
 pub mod rules;
+#[cfg(feature = "site")]
+pub mod site;
 pub mod words;
 
 use diag::Diagnostic;

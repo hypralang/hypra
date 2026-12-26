@@ -31,6 +31,12 @@ const docs = [
     description: "When Hypra is worth it, and what to use instead: Markdown middleware, accessibility linters, axe, MJML, React.",
   },
   {
+    slug: "sites",
+    file: "docs/sites.md",
+    nav: "Build a site",
+    description: "Build a whole site with Hypra alone: pages, Markdown and data become static files, with a sitemap, a feed and link checks.",
+  },
+  {
     slug: "laravel",
     file: "php/laravel/README.md",
     nav: "Laravel",

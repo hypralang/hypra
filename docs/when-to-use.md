@@ -12,6 +12,8 @@ page says when that's worth it, and what to use instead when it isn't.
   agent fixes its own work.
 - **You want one source for people and agents:** the HTML, the Markdown, the JSON and the WebMCP tools come from
   the same file and can't drift apart.
+- **You want a small site without a toolchain:** `hypra site` builds [a folder of pages and Markdown](sites.md) to
+  static files, with no Node project around it.
 - **Your pages are content and forms:** documentation, marketing pages, articles, shops, sign-ups, dashboards
   rendered on the server.
 
@@ -24,6 +26,7 @@ page says when that's worth it, and what to use instead when it isn't.
 | Accessibility checks on any rendered page | [axe](https://github.com/dequelabs/axe-core) in your end-to-end tests | sees what only a browser sees, like contrast; keep it next to Hypra too |
 | WebMCP on a few existing forms | the `toolname` and `tooldescription` attributes by hand | two attributes per form |
 | An app that runs in the browser | React, Vue, Svelte | Hypra writes HTML; it isn't a JavaScript framework |
+| A blog with themes and plugins | [Hugo](https://gohugo.io), [Eleventy](https://www.11ty.dev), [Astro](https://astro.build) | years of both; Hypra has neither |
 | Emails | [MJML](https://mjml.io) | email clients need their own HTML, which Hypra doesn't write |
 
 ## Compared with templates

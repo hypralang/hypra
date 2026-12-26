@@ -191,6 +191,11 @@ class Context {
     this.md += toJson(display(value));
   }
 
+  /** Markdown written as it is, from `raw(markdown: ...)`. */
+  mdRaw(value) {
+    this.md += display(value);
+  }
+
   /** Reads page data, e.g. ["product", "name"] for `product.name`. */
   data(path, at) {
     const [root, ...rest] = path;

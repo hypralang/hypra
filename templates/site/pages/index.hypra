@@ -1,0 +1,20 @@
+use "../layouts/site.hypra"
+
+page(layout: Site, title: "Posts", description: "Everything written here, with the newest post first. Start with the latest one.") {
+  props(posts: List)
+
+  h1 "Posts"
+  if posts {
+    ul(class: "posts") {
+      for post in posts {
+        li {
+          h2 { a(post.url) "{post.title}" }
+          p "{post.description}"
+          time(datetime: post.date) "{post.date}"
+        }
+      }
+    }
+  } else {
+    p "Nothing here yet."
+  }
+}

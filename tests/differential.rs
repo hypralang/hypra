@@ -128,7 +128,7 @@ fn text(rng: &mut Rng) -> String {
 
 fn block(rng: &mut Rng, depth: usize, out: &mut String, indent: usize) {
     let pad = "  ".repeat(indent);
-    let choice = if depth > 2 { rng.below(6) } else { rng.below(19) };
+    let choice = if depth > 2 { rng.below(6) } else { rng.below(20) };
     let line = match choice {
         0 => format!("p \"{}\"", text(rng)),
         1 => format!("h2 \"{}\"", text(rng)),
@@ -171,6 +171,7 @@ fn block(rng: &mut Rng, depth: usize, out: &mut String, indent: usize) {
         14 => format!("pre \"{}\"", text(rng)),
         17 => "ul { for size in [\"S\", \"M\", 3.5, true] { li(data-all: [1, \"a\"]) \"{size}\" } }".to_string(),
         16 => "svg(viewBox: \"0 0 24 24\", width: 24, height: 24, aria-hidden: true) { path(d: \"M12 2L2 22h20z\", fill: \"currentColor\") }".to_string(),
+        18 => "raw(markdown: \"{d.s1} {d.n1}\") \"<p>raw</p>\"".to_string(),
         15 => r#"script(type: "application/ld+json") "{\"name\": {d.s1}, \"n\": {d.n1}, \"x\": {\"y\": {d.maybe}}}""#.to_string(),
         _ => format!(
             "form(\"/f\", name: \"f\", description: \"{}\") {{\n{pad}  field(\"q\", type: String(1..20), label: \"{}\")\n{pad}  field(\"c\", type: Choice(\"a\", b: \"Bee\"), label: \"Pick\", default: d.pick)\n{pad}  button \"Send\"\n{pad}}}",
@@ -189,10 +190,16 @@ fn page(rng: &mut Rng) -> String {
         block(rng, 0, &mut body, 1);
     }
     format!(
-        r#"page(title: "Page {{d.s1}}", description: "A generated page with enough words to describe it properly: {{d.s2}}") {{
+        r#"page(layout: Frame, title: "Page {{d.s1}}", description: "A generated page with enough words to describe it properly: {{d.s2}}") {{
   props(d: Data)
   h1 "Main {{d.s3}}"
 {body}}}
+
+layout Frame(lang: "en") {{
+  props(d: Data)
+  if d.b2 {{ p "{{d.s2}}" }}
+  slot
+}}
 
 component Card(title: Text, featured: Bool = false) {{
   article(class: "card") {{

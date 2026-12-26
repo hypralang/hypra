@@ -78,6 +78,8 @@ const IMG: &[Attr] = &[attr("alt", Kind::Text), attr("decorative", Kind::Bool), 
 
 const VIDEO: &[Attr] = &[attr("captions", Kind::Text)];
 
+const RAW: &[Attr] = &[attr("markdown", Kind::Text)];
+
 const FORM: &[Attr] = &[
     attr("name", Kind::Static),
     attr("description", Kind::Text),
@@ -157,7 +159,11 @@ pub fn spec(name: &str) -> Option<Spec> {
         "props" => Spec { open: Some(Kind::Type), ..none },
         "head" => Spec { children: true, ..none },
         "slot" => Spec { main: Some(attr("name", Kind::Static)), children: true, ..none },
-        "raw" => Spec { text: TextRule::Required("ATTR-002", "`raw` needs the HTML", "raw \"<b>html</b>\""), ..none },
+        "raw" => Spec {
+            attrs: RAW,
+            text: TextRule::Required("ATTR-002", "`raw` needs the HTML", "raw \"<b>html</b>\""),
+            ..none
+        },
         "allow" => Spec {
             main: Some(req("rule", Kind::Static, "ALLOW-002", "allow(\"SEO-003\") \"reason\"")),
             text: TextRule::Required(

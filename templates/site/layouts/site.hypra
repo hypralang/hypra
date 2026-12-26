@@ -1,0 +1,20 @@
+// The frame around every page. `site` is data/site.json.
+layout Site(lang: "en", title_suffix: " | {site.name}", site_name: "{site.name}") {
+  props(site: Site)
+
+  head {
+    link(rel: "stylesheet", href: "/styles.css")
+    link(rel: "icon", href: "/favicon.svg")
+  }
+
+  a("#main", class: "skip") "Skip to content"
+  header {
+    a("/", class: "name") "{site.name}"
+    nav(aria-label: "Main") {
+      a("/") "Posts"
+      a("/about/") "About"
+    }
+  }
+  main(id: "main") { slot }
+  footer { p "{site.description}" }
+}

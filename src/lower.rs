@@ -73,14 +73,17 @@ fn allowed_before_page(items: &[Item]) -> Vec<String> {
 
 pub fn lower<'a>(items: &'a [Item], defs: &Defs<'a>, stem: &str) -> Result<Program, Vec<Diagnostic>> {
     let page = elements_named([items], "page")[0];
-    let props: Vec<Prop> = elements_named([&page.children[..]], "props")
-        .into_iter()
-        .flat_map(|e| &e.args)
-        .filter_map(|a| a.key.as_ref().map(|k| Prop { name: k.name.clone(), pos: k.pos }))
-        .collect();
+    let chain = layout_chain(defs, page.arg("layout"));
+    // the page's data, then what its layouts declare for themselves; a name both declare is the same data
+    let declared = [&page.children[..]].into_iter().chain(chain.iter().map(|layout| &layout.body[..]));
+    let mut props: Vec<Prop> = vec![];
+    for key in elements_named(declared, "props").into_iter().flat_map(|e| &e.args).filter_map(|a| a.key.as_ref()) {
+        if !props.iter().any(|p| p.name == key.name) {
+            props.push(Prop { name: key.name.clone(), pos: key.pos });
+        }
+    }
     let mut l = Lowerer::new(defs, props.iter().map(|p| p.name.clone()).collect());
 
-    let chain = layout_chain(defs, page.arg("layout"));
     let settings = Settings::new(&mut l, page, &chain);
     // the outermost layout renders first; each slot shows the layout inside it, and the innermost one the page
     let body = match chain.split_last() {
@@ -524,6 +527,11 @@ impl<'a> Lowerer<'a> {
                 if let Some(v) = &el.value {
                     let html = self.expr(v);
                     self.html_line(depth, vec![Part::Raw(html)]);
+                }
+                // the same content for the Markdown output, which leaves raw HTML out otherwise
+                if let Some(v) = el.arg("markdown") {
+                    let markdown = self.expr(v);
+                    self.md_block(vec![Part::Raw(markdown)]);
                 }
             }
             "img" => {
