@@ -46,7 +46,7 @@ compiler's errors as it edits. In Claude Code:
 
 ## Checking its work
 
-`hypra check` exits with 1 when a page has an error, so an agent sees that something is wrong even if it doesn't
+`hypra check` exits with 1 when a page has an error (with `--strict` also for a warning), so an agent sees that something is wrong even if it doesn't
 read the output. Every error links to a page about its rule, with an example and the fix:
 
 ```console

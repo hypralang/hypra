@@ -171,6 +171,30 @@ fn html_pages_are_checked_but_never_built() {
 }
 
 #[test]
+fn a_built_site_is_checked_and_strict_fails_on_warnings() {
+    let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("cli-built");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("shop")).unwrap();
+    std::fs::write(dir.join("index.html"), "<p>Hi</p>").unwrap();
+    std::fs::write(dir.join("shop/index.HTML"), "<p id=a>x</p><p id=a>y</p>").unwrap();
+    std::fs::write(dir.join("app.js"), "1").unwrap();
+    let path = dir.to_str().unwrap();
+    let (code, stderr) = hypra(&["check", path]);
+    assert!(code == 0 && stderr.contains("2 files, 0 errors, 1 warning"), "{stderr}");
+    assert_eq!(hypra(&["check", path, "--strict"]).0, 1);
+    assert_eq!(hypra(&["check", "--strict", "--format", "json", path]).0, 1);
+    assert_eq!(hypra(&["check", dir.join("index.html").to_str().unwrap(), "--strict"]).0, 0);
+    let (code, stderr) = hypra(&["build", path]);
+    assert!(code == 2 && stderr.contains("has no .hypra files"), "{stderr}");
+    assert_eq!(hypra(&["build", "examples/product.hypra", "--strict"]).0, 2);
+
+    // next to Hypra files, HTML is what they were built into
+    std::fs::write(dir.join("a.hypra"), "component A() { p \"x\" }").unwrap();
+    let (code, stderr) = hypra(&["check", path, "--strict"]);
+    assert!(code == 0 && stderr.contains("0 errors, 0 warnings"), "{stderr}");
+}
+
+#[test]
 fn from_html_turns_a_folder_into_a_site() {
     let dir = std::env::temp_dir().join(format!("hypra-old-site-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

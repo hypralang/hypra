@@ -347,7 +347,7 @@ $ ./target/release/hypra build examples/product.hypra --data examples/product.js
 hypra build <file.hypra> [--data data.json] [--out dir]
 hypra build <path>... --target php [--out dir]
 hypra build <path>... --target js [--out dir]
-hypra check <path>... [--format json]
+hypra check <path>... [--strict] [--format json]
 hypra check <file.hypra> --data data.json
 hypra fmt [--check] <path>...
 hypra lsp
@@ -357,6 +357,9 @@ A path can be a folder: `hypra check views` and `hypra fmt views` take every `.h
 `hypra build views --target js --out dist` builds its pages into `dist`, in the same subfolders as under
 `views`, so `views/shop/cart.hypra` becomes `dist/shop/cart.mjs`. Files with only components and layouts aren't
 built on their own; the pages that use them are.
+
+`hypra check` exits with 1 when there's an error; `--strict` makes warnings count too, for CI. A folder without
+`.hypra` files is a built site: `hypra check dist --strict` checks every HTML page in it.
 
 For VS Code and Cursor, [editors/vscode](editors/vscode) adds highlighting, a preview next to the editor
 (Ctrl+K V), errors as you type, Go to Definition, Find All References, Rename, hover help and Format Document.
