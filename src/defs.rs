@@ -95,12 +95,12 @@ pub fn slot_name(slot: &Element) -> Option<&str> {
 
 /// What a call gives a `slot`: the content of the named slot, or for the default slot everything not given to a
 /// named one. `None` when the call gives a named slot nothing, so the slot shows its own content.
-pub fn given_content<'a>(call: &'a [Item], slot: &Element) -> Option<Vec<&'a Item>> {
+pub fn given_content<'a>(call: &'a [Item], slot: &Element) -> Option<Vec<&'a [Item]>> {
     let items = match slot_name(slot) {
         Some(name) => &call.iter().filter_map(named_content).find(|(n, _)| *n == name)?.1.children[..],
         None => call,
     };
-    Some(items.iter().filter(|item| named_content(item).is_none()).collect())
+    Some(items.split(|item| named_content(item).is_some()).collect())
 }
 
 /// Content given to a named slot in a component call: `Card { slot("actions") { ... } }`.

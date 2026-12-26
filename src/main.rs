@@ -13,6 +13,9 @@ const USAGE: &str = "usage:
   hypra build <path>... --target js [--out dir]             JavaScript modules for the hypra npm package
   hypra check <path>... [--format json]                     checks files, or every .hypra file in a folder
   hypra check <file.hypra> --data data.json                 also checks the data
+  hypra check <page.html>... [--format json]                checks HTML pages
+  hypra from-html <page.html>... [--out dir]                writes HTML pages as Hypra and checks them
+  hypra from-html -                                         the same from stdin to stdout
   hypra fmt [--check] <path>...                             formats files; --check lists those that need it
   hypra fmt -                                               formats stdin to stdout, for editors
   hypra lsp                                                 a language server for editors, over stdin and stdout
@@ -51,6 +54,7 @@ fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "fmt" => return format_files(rest),
+        "from-html" => return from_html(rest),
         "new" => return new_site(rest),
         "dev" | "site" => return whole_site(cmd == "dev", rest),
         "lsp" if rest.is_empty() => return ExitCode::from(hypra::lsp::run() as u8),
@@ -79,6 +83,12 @@ fn run() -> ExitCode {
         eprintln!("two pages build to {}; build them into different --out folders", out_dir.join(twice).display());
         return ExitCode::from(2);
     }
+    if (cmd == "build" || data_path.is_some())
+        && let Some(html) = inputs.iter().find(|i| is_html(&i.file))
+    {
+        eprintln!("{} is HTML; `hypra from-html` turns it into Hypra, and `hypra check` checks it", html.file);
+        return ExitCode::from(2);
+    }
     if data_path.is_some() && (inputs.len() != 1 || Path::new(&paths[0]).is_dir()) {
         eprintln!("--data is the data of one page, so give one file");
         return ExitCode::from(2);
@@ -101,6 +111,23 @@ fn run() -> ExitCode {
     let mut all: Vec<Json> = vec![];
     let (mut errors, mut warnings) = (0, 0);
     for Input { file, out } in &inputs {
+        if cmd == "check" && is_html(file) {
+            let Some(html) = html_text(file, fs::read(file)) else { return ExitCode::from(2) };
+            let checked = hypra::from_html::check(&html);
+            let sources = [Source { path: file.clone(), text: html }];
+            report(&checked.diagnostics, &sources, file, json_format, &mut all);
+            for note in &checked.notes {
+                if json_format {
+                    all.push(json!({ "severity": "note", "message": note.message, "file": file, "line": note.line }));
+                } else {
+                    eprintln!("note: {}\n --> {file}:{}\n", note.message, note.line);
+                }
+            }
+            let found = checked.diagnostics.iter().filter(|d| d.is_error()).count();
+            errors += found;
+            warnings += checked.diagnostics.len() - found;
+            continue;
+        }
         let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or("page").to_string();
         let (diagnostics, sources, files): Built = match target {
             // without data there's nothing to render, so check everything else
@@ -147,6 +174,106 @@ fn run() -> ExitCode {
         eprintln!("{files}{}, {}", plural(errors, "error"), plural(warnings, "warning"));
     }
     if errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
+/// `hypra from-html index.html`: writes index.hypra next to it, or into `--out`, and reports what's wrong with the
+/// page. The mistakes were in the HTML, so finding some isn't a failure.
+fn from_html(args: &[String]) -> ExitCode {
+    let (mut files, mut out) = (vec![], None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--out" {
+            out = it.next().filter(|v| !v.starts_with("--"));
+            if out.is_none() {
+                eprintln!("--out needs a value\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        } else if arg.starts_with('-') && arg != "-" {
+            eprintln!("unknown argument `{arg}`\n{USAGE}");
+            return ExitCode::from(2);
+        } else {
+            files.push(arg.as_str());
+        }
+    }
+    let stdin = files == ["-"];
+    if files.is_empty() || (!stdin && files.contains(&"-")) || (stdin && out.is_some()) {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    }
+    let target = |file: &str| {
+        let path = Path::new(file).with_extension("hypra");
+        out.map_or(path.clone(), |out| Path::new(out).join(path.file_name().unwrap_or_default()))
+    };
+    let mut targets = std::collections::HashSet::new();
+    if let Some(twice) = files.iter().map(|f| target(f)).find(|t| !targets.insert(t.clone())) {
+        eprintln!("two pages would be written to {}; give each its own --out folder", twice.display());
+        return ExitCode::from(2);
+    }
+    let (mut errors, mut warnings, mut skipped) = (0, 0, false);
+    for file in &files {
+        let html = if stdin {
+            let mut bytes = vec![];
+            std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes).map(|_| bytes)
+        } else {
+            fs::read(file)
+        };
+        let Some(html) = html_text(file, html) else { return ExitCode::from(2) };
+        let converted = hypra::from_html::convert(&html);
+        let mut path = target(file);
+        if stdin {
+            path = PathBuf::from("page.hypra");
+            print!("{}", converted.source);
+        } else {
+            // someone may have worked on it since
+            if path.exists() {
+                eprintln!(
+                    "{} already exists, so {file} is skipped; remove it, or give --out another folder\n",
+                    path.display()
+                );
+                skipped = true;
+                continue;
+            }
+            let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+            let saved = folder.map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&path, &converted.source));
+            if let Err(e) = saved {
+                eprintln!("can't write {}: {e}", path.display());
+                return ExitCode::from(2);
+            }
+            eprintln!("✔ {}", path.display());
+        }
+        for note in &converted.notes {
+            let line = if note.line > 0 { format!(":{}", note.line) } else { String::new() };
+            eprintln!("note: {}\n --> {}{line}", note.message, if stdin { "stdin" } else { file });
+        }
+        if !converted.notes.is_empty() {
+            eprintln!();
+        }
+        let name = path.to_string_lossy();
+        let result = hypra::compile_with(&name, &json!({}), &|_| Ok(converted.source.clone()));
+        report(&result.diagnostics, &result.sources, &name, false, &mut vec![]);
+        let found = result.diagnostics.iter().filter(|d| d.is_error()).count();
+        errors += found;
+        warnings += result.diagnostics.len() - found;
+    }
+    eprintln!("{}, {}", plural(errors, "error"), plural(warnings, "warning"));
+    if skipped { ExitCode::from(2) } else { ExitCode::SUCCESS }
+}
+
+/// The text of an HTML file, or `None` after saying why it can't be read.
+fn html_text(file: &str, bytes: std::io::Result<Vec<u8>>) -> Option<String> {
+    let bytes = bytes.map_err(|e| eprintln!("can't read {file}: {e}")).ok()?;
+    match hypra::from_html::text(&bytes) {
+        Ok((text, guessed)) => {
+            if guessed {
+                eprintln!("note: {file} isn't UTF-8, so it's read as Windows-1252\n");
+            }
+            Some(text)
+        }
+        Err(encoding) => {
+            eprintln!("{file} is in {encoding}; save it as UTF-8 first");
+            None
+        }
+    }
 }
 
 /// `hypra new my-site`.
@@ -234,6 +361,10 @@ fn report_site(site: &Site) {
     }
     let warnings = site.messages.len() - site.errors();
     eprintln!("{}, {}, {}", plural(site.pages, "page"), plural(site.errors(), "error"), plural(warnings, "warning"));
+}
+
+fn is_html(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
 }
 
 /// A file to check or build, and the folder under `--out` its files go to.

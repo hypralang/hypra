@@ -1,5 +1,5 @@
 //! The compiler for the playground on hypralang.dev. The page writes a request as JSON into `input`, calls
-//! `compile` or `format`, and reads the answer, also JSON, from `output`. The module keeps one buffer for each.
+//! `compile`, `format` or `from_html`, and reads the answer, also JSON, from `output`. The module keeps one buffer for each.
 
 use hypra::Source;
 use hypra::diag::Diagnostic;
@@ -62,6 +62,23 @@ pub extern "C" fn format() -> usize {
                 json!({ "ok": false, "diagnostics": messages(&[d], &sources) })
             }
         }
+    })
+}
+
+/// `{"html": "..."}` → the page as Hypra, what had to change, and the mistakes in the HTML.
+#[unsafe(no_mangle)]
+pub extern "C" fn from_html() -> usize {
+    answer(|request| {
+        let html = request["html"].as_str().unwrap_or_default();
+        let sources = [Source { path: "your page".into(), text: html.into() }];
+        let converted = hypra::from_html::convert(html);
+        let checked = hypra::from_html::check(html);
+        let notes = converted.notes.iter().map(|n| json!({ "line": n.line, "message": n.message }));
+        json!({
+            "source": converted.source,
+            "notes": notes.collect::<Json>(),
+            "diagnostics": messages(&checked.diagnostics, &sources),
+        })
     })
 }
 

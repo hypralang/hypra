@@ -18,6 +18,7 @@ The views in this project are Hypra (.hypra files), not HTML or Blade.
 - Design pages exactly as you would in HTML, with the same layout, classes and CSS or Tailwind: Hypra changes how a page is written, not how it looks, and writes no CSS of its own. "From HTML" in the language reference shows how HTML is written in Hypra.
 - For how a whole project is laid out (pages, a layout, components, a stylesheet, a server), see the example at https://github.com/hypralang/hypra/tree/main/starter. Build the site that was asked for; don't copy the example.
 - If the project has a `pages/` and a `data/` folder, it's a site built by Hypra itself: read https://hypralang.dev/docs/sites/index.md, and run `hypra site` to build and check it.
+- To turn an existing HTML page into Hypra, run `hypra from-html page.html` and fix what it reports, rather than rewriting the page by hand.
 - After changing .hypra files, run `hypra check` on them (a folder works too) and fix every error and warning. Each one has a code, a line and a help line that says what to change.
 - Don't silence a check with `allow` unless the page really needs it; give the reason.
 ```

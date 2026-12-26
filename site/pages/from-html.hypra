@@ -1,0 +1,51 @@
+use "layout.hypra"
+
+// Paste a page, see its mistakes and the same page in Hypra. from-html.js runs the compiler in the browser.
+page(layout: Site, title: "Check your HTML", canonical: "https://hypralang.dev/from-html/", description: "Paste an HTML page and see its mistakes: missing alt text, inputs without a label, skipped headings, vague links. Free, and it runs in your browser.") {
+  head {
+    script("/play/from-html.js", type: "module")
+  }
+
+  section(class: "mx-auto max-w-[96rem] px-6 pt-10") {
+    h1(class: "text-[2.4rem] leading-tight font-extrabold tracking-[-0.03em]") "What's wrong with your HTML?"
+    p(class: "mt-2 max-w-3xl text-ink-2") "Paste a page. Browsers forgive its mistakes and show it anyway; Hypra's compiler lists them: images without alt text, inputs without a label, buttons a keyboard can't reach, tags that are never closed. You also get the page in Hypra, ready to fix. It all runs in your browser, so your HTML stays there."
+
+    noscript {
+      p(class: "mt-8 rounded-md border border-rule bg-code p-4") "This page needs JavaScript: it runs the compiler in your browser as WebAssembly."
+    }
+
+    div(class: "playground mt-6 grid gap-4 lg:grid-cols-2") {
+      div(class: "pane") {
+        div(class: "tabs") {
+          h2(class: "mr-auto self-center px-3.5 font-mono text-[14px] font-semibold") "Your HTML"
+          button(type: "button", id: "clear") "Clear"
+        }
+        div(id: "html", class: "editor")
+      }
+      div(class: "pane") {
+        div(class: "tabs") {
+          h2(class: "mr-auto self-center px-3.5 font-mono text-[14px] font-semibold") "In Hypra"
+          button(type: "button", id: "copy") "Copy"
+          button(type: "button", id: "open", title: "Open this page in the playground") "Playground"
+        }
+        div(id: "hypra", class: "editor")
+      }
+    }
+
+    div(class: "mt-4") {
+      div(class: "flex items-baseline justify-between gap-4 text-[14px]") {
+        h2(class: "text-[15px] font-bold") "Mistakes"
+        span(id: "status", class: "font-mono text-mute", aria-live: "polite") "Loading the compiler…"
+      }
+      div(id: "problems", class: "codeblock terminal mt-2")
+    }
+
+    p(class: "mt-6 max-w-3xl text-[15px] text-ink-2") {
+      "For files, use the command line: "
+      code(class: "rounded bg-code px-1 py-px font-mono text-[0.88em] text-ink") "npx hypra from-html index.html"
+      " writes index.hypra next to the page. "
+      a("/docs/from-html/") "How it converts a page"
+      " says what changes and what doesn't."
+    }
+  }
+}

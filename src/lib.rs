@@ -6,6 +6,7 @@ pub mod diag;
 pub mod editor;
 pub mod elements;
 pub mod fmt;
+pub mod from_html;
 pub mod help;
 pub mod html;
 pub mod interp;

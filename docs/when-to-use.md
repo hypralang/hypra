@@ -14,6 +14,7 @@ page says when that's worth it, and what to use instead when it isn't.
   the same file and can't drift apart.
 - **You want a small site without a toolchain:** `hypra site` builds [a folder of pages and Markdown](sites.md) to
   static files, with no Node project around it.
+- **You have an HTML page to start from:** [`hypra from-html`](from-html.md) writes it as Hypra and lists its mistakes.
 - **Your pages are content and forms:** documentation, marketing pages, articles, shops, sign-ups, dashboards
   rendered on the server.
 

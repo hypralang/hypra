@@ -23,7 +23,7 @@ fn blocks(file: &str) -> Vec<(usize, String)> {
 
 #[test]
 fn every_example_parses() {
-    for file in ["README.md", "docs/spec.md", "docs/sites.md"] {
+    for file in ["README.md", "docs/spec.md", "docs/sites.md", "docs/from-html.md"] {
         for (line, code) in blocks(file) {
             // `{ ... }` and a line of `...` stand for content left out
             let code = code.replace("{ ... }", "{ }").replace("(...)", "()");
@@ -42,7 +42,7 @@ fn file_name(code: &str) -> Option<&str> {
 
 #[test]
 fn whole_page_examples_compile_cleanly() {
-    for file in ["README.md", "docs/spec.md", "docs/sites.md"] {
+    for file in ["README.md", "docs/spec.md", "docs/sites.md", "docs/from-html.md"] {
         let blocks = blocks(file);
         // blocks that name their file can be imported by the others
         let files: Vec<(&str, &str)> =

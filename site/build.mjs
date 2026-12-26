@@ -61,6 +61,12 @@ const docs = [
     description: "Hypra in VS Code and Cursor: a preview of the page and its Markdown, errors as you type, go to definition, rename and formatting.",
   },
   {
+    slug: "from-html",
+    file: "docs/from-html.md",
+    nav: "HTML",
+    description: "Check HTML pages with hypra check, and turn them into Hypra with hypra from-html: what stays the same, what changes and what to do next.",
+  },
+  {
     slug: "agents",
     file: "docs/agents.md",
     nav: "AI coding agents",
@@ -469,7 +475,7 @@ for (const { name, title } of exampleList) {
 mkdirSync(join(dist, "play"), { recursive: true });
 cpSync(wasmFile, join(dist, "play/hypra.wasm"));
 await bundle({
-  entryPoints: [join(site, "play/play.js")],
+  entryPoints: [join(site, "play/play.js"), join(site, "play/from-html.js")],
   outdir: join(dist, "play"),
   // the highlighting for HTML and Markdown output loads when its tab is first opened
   splitting: true,
@@ -482,6 +488,7 @@ await bundle({
   logLevel: "warning",
 });
 build(join(site, "pages/play.hypra"), {}, join(dist, "play"));
+build(join(site, "pages/from-html.hypra"), {}, join(dist, "from-html"));
 
 // --- the list of guides
 build(
@@ -504,7 +511,7 @@ build(
 
 // the compiler names its outputs after the page; these are their folders' index, and the HTML's link to its
 // Markdown follows the rename
-for (const page of ["guides", "rules", "play"]) {
+for (const page of ["guides", "rules", "play", "from-html"]) {
   for (const ext of ["html", "md", "json", "webmcp.json"]) {
     renameSync(join(dist, page, `${page}.${ext}`), join(dist, page, `index.${ext}`));
   }
@@ -518,7 +525,7 @@ for (const page of ["guides", "rules", "play"]) {
 const summary = "Hypra is a strict markup language that compiles to HTML for people and to Markdown, JSON and WebMCP tools for AI agents.";
 writeFileSync(
   join(dist, "llms.txt"),
-  `# Hypra\n\n> ${summary}\n\nAll of these pages in one file: ${origin}/llms-full.txt\n\nTry it in the browser, without installing anything: ${origin}/play/\n\n## Docs\n\n` +
+  `# Hypra\n\n> ${summary}\n\nAll of these pages in one file: ${origin}/llms-full.txt\n\nTry it in the browser, without installing anything: ${origin}/play/\n\nCheck an HTML page and turn it into Hypra: ${origin}/from-html/\n\n## Docs\n\n` +
     loaded.map((d) => `- [${d.title}](${origin}${urlOf(d)}index.md): ${d.description}`).join("\n") +
     "\n\n## Guides\n\n" +
     loadedGuides.map((d) => `- [${d.title}](${origin}${urlOf(d)}index.md): ${d.description}`).join("\n") +
@@ -539,6 +546,7 @@ const pages = [
   `${origin}/`,
   ...loaded.map((d) => `${origin}${urlOf(d)}`),
   `${origin}/play/`,
+  `${origin}/from-html/`,
   `${origin}/guides/`,
   ...loadedGuides.map((d) => `${origin}${urlOf(d)}`),
   `${origin}/rules/`,

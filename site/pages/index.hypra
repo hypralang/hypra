@@ -29,6 +29,7 @@ page(layout: Site, title: "Pages that compile", canonical: "https://hypralang.de
       div(class: "mt-8 flex flex-wrap items-center gap-3 text-[15px]") {
         a("#install", class: "rounded-md bg-ink px-5 py-2.5 font-bold text-paper no-underline hover:bg-ink-2") "Install"
         a("/play/", class: "rounded-md border border-ink px-5 py-2.5 font-bold no-underline hover:bg-ink hover:text-paper") "Try it in the browser"
+        a("/from-html/", class: "rounded-md border border-ink px-5 py-2.5 font-bold no-underline hover:bg-ink hover:text-paper") "Check your HTML"
         a("/docs/", class: "rounded-md border border-ink px-5 py-2.5 font-bold no-underline hover:bg-ink hover:text-paper") "Read the reference"
       }
       p(class: "mt-6 font-mono text-[14px] text-mute") "v{version} · Rust · MIT or Apache-2.0"
