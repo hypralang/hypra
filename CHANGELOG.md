@@ -3,7 +3,7 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
-## Unreleased
+## 0.6.0
 
 - Whole sites without a server or JavaScript: `hypra new my-site` starts one, `hypra dev` previews it and reloads the
   page when a file changes, and `hypra site` builds it to static files. `pages/` become HTML, Markdown and JSON,
