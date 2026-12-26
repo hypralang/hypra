@@ -1,0 +1,13 @@
+use "../../layouts/site.hypra"
+
+// A page for every file in data/posts
+page(layout: Site, title: "{post.title}", description: "{post.description}") {
+  props(post: Post)
+
+  article {
+    h1 "{post.title}"
+    p(class: "date") { time(datetime: post.date) "{post.date}" }
+    allow("SEC-002") "the posts are this site's own files"
+    raw(markdown: post.markdown) "{post.html}"
+  }
+}

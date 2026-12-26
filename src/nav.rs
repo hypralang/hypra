@@ -114,6 +114,7 @@ impl<'a> Finder<'a, '_> {
                             }
                         }
                     } else {
+                        self.props(&def.body);
                         self.settings(&def.params);
                     }
                     self.items(&def.body);
@@ -161,10 +162,7 @@ impl<'a> Finder<'a, '_> {
         // the props of a page are in scope everywhere in it, also before they're declared
         let declared = self.scopes.len();
         if e.name == "page" {
-            let props = elements_named([&e.children[..]], "props");
-            for key in props.into_iter().flat_map(|p| &p.args).filter_map(|a| a.key.as_ref()) {
-                self.scopes.push((&key.name, key.pos));
-            }
+            self.props(&e.children);
         }
         if e.name == "props" {
             // `props(product: Product)` declares names; its types are labels for the data, defined nowhere
@@ -179,6 +177,13 @@ impl<'a> Finder<'a, '_> {
         }
         self.items(&e.children);
         self.scopes.truncate(declared);
+    }
+
+    /// Brings the names a page or layout declares with `props` into scope.
+    fn props(&mut self, items: &'a [Item]) {
+        for key in elements_named([items], "props").into_iter().flat_map(|p| &p.args).filter_map(|a| a.key.as_ref()) {
+            self.scopes.push((&key.name, key.pos));
+        }
     }
 
     /// Arguments, where `layout: Shop` names a layout and `type: Email` a field type.

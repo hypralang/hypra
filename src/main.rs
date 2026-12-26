@@ -1,9 +1,13 @@
 use hypra::diag::Diagnostic;
+use hypra::site::{self, Site};
 use hypra::{Generated, Source, check, check_file, compile_file, js_file, lexer, parser, php_file};
 use serde_json::{Value as Json, json};
 use std::{env, fs, path::Path, path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "usage:
+  hypra new <folder>                                        a small site to start from
+  hypra dev [folder] [--port 3000] [--url https://...]      previews a site and reloads it when a file changes
+  hypra site [folder] [--out dir] [--url https://...]       builds a site: pages/, data/ and public/ to static files
   hypra build <file.hypra> [--data data.json] [--out dir]   html, md, json and webmcp.json from data
   hypra build <path>... --target php [--out dir]            PHP pages for the hypra/runtime package
   hypra build <path>... --target js [--out dir]             JavaScript modules for the hypra npm package
@@ -47,6 +51,8 @@ fn run() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         "fmt" => return format_files(rest),
+        "new" => return new_site(rest),
+        "dev" | "site" => return whole_site(cmd == "dev", rest),
         "lsp" if rest.is_empty() => return ExitCode::from(hypra::lsp::run() as u8),
         _ => {}
     }
@@ -141,6 +147,93 @@ fn run() -> ExitCode {
         eprintln!("{files}{}, {}", plural(errors, "error"), plural(warnings, "warning"));
     }
     if errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+}
+
+/// `hypra new my-site`.
+fn new_site(args: &[String]) -> ExitCode {
+    let [folder] = args else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    if folder.starts_with('-') {
+        eprintln!("unknown argument `{folder}`\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    if let Err(e) = site::start::create(Path::new(folder)) {
+        eprintln!("can't start a site in {folder}: {e}");
+        return ExitCode::from(2);
+    }
+    eprintln!("✔ {folder}\n\nPreview it, and see changes as you save them:\n  hypra dev {folder}");
+    ExitCode::SUCCESS
+}
+
+/// `hypra dev` and `hypra site`, which take the site's folder, or the current one.
+fn whole_site(dev: bool, args: &[String]) -> ExitCode {
+    let mut folder: Option<&String> = None;
+    let (mut out, mut url, mut port) = (None, None, None);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let slot = match arg.as_str() {
+            "--out" if !dev => &mut out,
+            "--url" => &mut url,
+            "--port" if dev => &mut port,
+            _ if arg.starts_with('-') || folder.is_some() => {
+                eprintln!("unknown argument `{arg}`\n{USAGE}");
+                return ExitCode::from(2);
+            }
+            _ => {
+                folder = Some(arg);
+                continue;
+            }
+        };
+        let Some(value) = it.next().filter(|v| !v.starts_with("--")) else {
+            eprintln!("{arg} needs a value\n{USAGE}");
+            return ExitCode::from(2);
+        };
+        *slot = Some(value.as_str());
+    }
+    let root = Path::new(folder.map_or(".", String::as_str));
+    if !root.join("pages").is_dir() {
+        eprintln!("{} has no pages/ folder; start a site with `hypra new my-site`", root.display());
+        return ExitCode::from(2);
+    }
+    let out = out.map_or(root.join("dist"), PathBuf::from);
+    if dev {
+        let Ok(number) = port.unwrap_or("3000").parse::<u16>() else {
+            eprintln!("--port needs a number up to 65535");
+            return ExitCode::from(2);
+        };
+        let served = site::dev::listen(number, port.is_some()).and_then(|listener| {
+            eprintln!("http://localhost:{}\n", listener.local_addr()?.port());
+            site::dev::serve(root, &out, url, listener, report_site)
+        });
+        if let Err(e) = served {
+            eprintln!("can't serve on port {number}: {e}");
+        }
+        return ExitCode::from(2);
+    }
+    if let Some(problem) = site::unusable_output(root, &out) {
+        eprintln!("{problem}");
+        return ExitCode::from(2);
+    }
+    let built = site::build(root, url, false);
+    if built.errors() == 0 {
+        if let Err(e) = site::write(&built, &out) {
+            eprintln!("can't write the site to {}: {e}", out.display());
+            return ExitCode::from(2);
+        }
+        eprintln!("✔ {}", out.display());
+    }
+    report_site(&built);
+    if built.errors() > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn report_site(site: &Site) {
+    for message in &site.messages {
+        eprintln!("{}", message.text);
+    }
+    let warnings = site.messages.len() - site.errors();
+    eprintln!("{}, {}, {}", plural(site.pages, "page"), plural(site.errors(), "error"), plural(warnings, "warning"));
 }
 
 /// A file to check or build, and the folder under `--out` its files go to.

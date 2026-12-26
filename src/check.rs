@@ -517,9 +517,9 @@ impl<'a> Checker<'a> {
                 ),
             ),
             (_, "title") => ("SEM-009", "Hypra writes <title> itself".into(), Some("page(title: \"...\")")),
-            (p, "props") if p != "page" || self.in_control => (
+            (p, "props") if !matches!(p, "page" | "layout") || self.in_control => (
                 "SEM-003",
-                "`props` belongs directly inside the page".into(),
+                "`props` belongs directly inside the page or layout".into(),
                 Some("components get their data as parameters: component Card(title: Text)"),
             ),
             (p, "head") if !matches!(p, "page" | "layout" | "component") || self.in_control => {

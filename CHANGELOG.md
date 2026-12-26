@@ -3,6 +3,17 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
+## Unreleased
+
+- Whole sites without a server or JavaScript: `hypra new my-site` starts one, `hypra dev` previews it and reloads the
+  page when a file changes, and `hypra site` builds it to static files. `pages/` become HTML, Markdown and JSON,
+  `data/` holds JSON and Markdown the pages read, and `pages/posts/[post].hypra` makes a page per post. A build adds
+  a sitemap, a feed and `llms.txt`, checks images, links and headings in Markdown, and warns about links to pages the
+  site doesn't have. See [Build a site](docs/sites.md)
+- A layout can declare the data it uses with `props(...)`, so pages don't have to repeat it
+- `raw(markdown: post.markdown) "{post.html}"` says what the Markdown version of a page shows for raw HTML. Pages that
+  use it need the `hypra` npm package or `hypra/runtime` of this version
+
 ## 0.5.0
 
 - `field(..., description: "...")` describes a field to AI agents when its label alone doesn't say enough. It

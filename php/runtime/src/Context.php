@@ -124,6 +124,12 @@ final class Context
         $this->md .= Value::json(Value::display($value));
     }
 
+    /** Markdown written as it is, from `raw(markdown: ...)`. */
+    public function mdRaw(mixed $value): void
+    {
+        $this->md .= Value::display($value);
+    }
+
     /**
      * Reads page data, e.g. ['product', 'name'] for `product.name`.
      *

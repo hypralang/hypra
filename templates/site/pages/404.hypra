@@ -1,0 +1,7 @@
+use "../layouts/site.hypra"
+
+// Hosts show this page for an address the site doesn't have
+page(layout: Site, title: "Page not found", robots: "noindex") {
+  h1 "Page not found"
+  p { "There's nothing at this address. " a("/") "See all posts" "." }
+}

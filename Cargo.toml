@@ -11,10 +11,21 @@ readme = "README.md"
 keywords = ["html", "markup", "compiler", "accessibility", "seo"]
 categories = ["compilers", "template-engine", "web-programming"]
 # the crate is the compiler; the spec is compiled in for hover help
-include = ["/src", "/tests", "/examples", "/docs/spec.md", "/README.md", "/SECURITY.md", "/LICENSE-*"]
+include = ["/src", "/templates", "/tests", "/examples", "/docs/spec.md", "/README.md", "/SECURITY.md", "/LICENSE-*"]
+
+[features]
+default = ["site"]
+# building and previewing whole sites, for the command line; the playground leaves it out
+site = ["dep:pulldown-cmark"]
 
 [dependencies]
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"], optional = true }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
+
+[[bin]]
+name = "hypra"
+path = "src/main.rs"
+required-features = ["site"]
 
 # small, fast downloads for the prebuilt binaries
 [profile.release]

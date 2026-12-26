@@ -9,7 +9,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-hypra = { path = "../.." }
+hypra = { path = "../..", default-features = false }
 serde_json = { version = "1.0.154", features = ["preserve_order"] }
 
 # a small download for the page

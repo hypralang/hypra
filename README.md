@@ -47,6 +47,7 @@ page(title: "{product.name} – Running Shoes", description: "{product.name}: a 
 
 | Use it with | What you get |
 | --- | --- |
+| **A whole site** | `hypra new my-site`, `hypra dev` and `hypra site`: pages, Markdown and data to static files, with a sitemap, a feed and link checks ([how](docs/sites.md)) |
 | **Any site or language** | `hypra build` turns a page and its data (JSON) into HTML, Markdown, JSON and WebMCP files |
 | **Node, Bun, Deno** | pages compiled to JavaScript render at request time with the [`hypra`](js) npm package, which also brings the compiler |
 | **PHP 8.2+** | pages compiled to PHP render at request time with [`hypra/runtime`](php/runtime) |
