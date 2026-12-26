@@ -143,6 +143,11 @@ fn mistakes_are_errors_and_say_where() {
         ("name", &[("data/my-team.json", "[]")], &["`my-team` can't be the name"]),
         ("twice", &[("data/a.json", "[]"), ("data/a/x.md", "")], &["the data `a` is there twice"]),
         ("both", &[("public/index.html", "x")], &["two files build to `index.html`"]),
+        (
+            "clash",
+            &[("public/a", "x"), ("pages/a.hypra", &index)],
+            &["`a` is a file, and the folder of `a/index.html`"],
+        ),
         ("url", &[("data/site.json", "{\"url\": \"https://example.com/blog\"}")], &["the root of its domain"]),
         ("prop", &[("pages/x.hypra", &page("team: List", ""))], &["TYPE-001", "add data/team.json"]),
     ] {

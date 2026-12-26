@@ -145,6 +145,14 @@ pub fn build(root: &Path, url: Option<&str>, drafts: bool) -> Site {
         ));
     }
     lists(&mut site, &entries, origin.as_deref(), &about);
+    // a file can't also be the folder of another one
+    for name in site.files.keys() {
+        let folder = name.match_indices('/').map(|(i, _)| &name[..i]).find(|folder| site.files.contains_key(*folder));
+        if let Some(folder) = folder {
+            let message = format!("`{folder}` is a file, and the folder of `{name}`");
+            site.messages.push(Message::error(message, format!("public/{folder}"), "rename one of them"));
+        }
+    }
     if site.errors() == 0 {
         let broken = links::check(&site, &entries, origin.as_deref());
         site.messages.extend(broken);
@@ -580,6 +588,9 @@ pub fn write(site: &Site, out: &Path) -> io::Result<()> {
             }
         }
     }
+    // the list comes first, so the next build knows the files of one that stops halfway
+    let names: Vec<&String> = site.files.keys().collect();
+    fs::write(manifest, serde_json::to_string(&names)? + "\n")?;
     for (name, file) in &site.files {
         let path = out.join(name);
         if let Some(folder) = path.parent() {
@@ -590,6 +601,5 @@ pub fn write(site: &Site, out: &Path) -> io::Result<()> {
             File::Copy(from) => fs::write(&path, fs::read(from)?)?,
         }
     }
-    let names: Vec<&String> = site.files.keys().collect();
-    fs::write(manifest, serde_json::to_string(&names)? + "\n")
+    Ok(())
 }
