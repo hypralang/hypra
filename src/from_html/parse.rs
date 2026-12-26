@@ -5,14 +5,14 @@ use super::Note;
 use super::entities::decoded;
 use crate::html;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Node {
     Element(Element),
     Text(String),
     Comment(String),
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Element {
     pub name: String,
     /// Each attribute once, in order; `None` when it's written without a value.
@@ -21,7 +21,7 @@ pub struct Element {
     /// Where its opening tag is in the HTML.
     pub tag: Tag,
     /// Its closing tag came while a block in it was open, so it ends with that block.
-    ends: bool,
+    pub ends: bool,
 }
 
 /// An opening tag's place in the HTML: its line and column, and its length on that line.

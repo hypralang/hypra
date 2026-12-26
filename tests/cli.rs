@@ -169,3 +169,49 @@ fn html_pages_are_checked_but_never_built() {
         assert!(code == 2 && stderr.contains("is HTML"), "{stderr}");
     }
 }
+
+#[test]
+fn from_html_turns_a_folder_into_a_site() {
+    let dir = std::env::temp_dir().join(format!("hypra-old-site-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (old, new) = (dir.join("old"), dir.join("new"));
+    std::fs::create_dir_all(old.join("css")).unwrap();
+    for name in ["index", "about"] {
+        let html = format!(
+            "<!doctype html><html lang=en><title>{name}</title><meta name=description content=\"The {name} page of a \
+             small site that shows how a folder is converted.\"><link rel=stylesheet href=css/a.css><nav>\
+             <a href=about.html>About</a></nav><main><h1>{name}</h1></main>"
+        );
+        std::fs::write(old.join(format!("{name}.html")), html).unwrap();
+    }
+    for (name, text) in [
+        ("css/a.css", "a{}"),
+        (".env", "KEY=1"),
+        ("send.php", "<?php"),
+        ("index.json", "{}"),
+        ("a.php~", "x"),
+        ("server.key", "x"),
+        ("dump.sql.gz", "x"),
+        ("id_rsa", "x"),
+        ("CNAME", "x"),
+    ] {
+        std::fs::write(old.join(name), text).unwrap();
+    }
+    let (from, to) = (old.to_str().unwrap(), new.to_str().unwrap());
+    let (code, out) = hypra(&["from-html", from, "--out", to]);
+    assert!(code == 0 && out.contains("0 errors, 0 warnings"), "{out}");
+    assert!(new.join("layouts/site.hypra").exists() && new.join("public/css/a.css").exists());
+    // what a server doesn't send isn't published, and Hypra writes a page's JSON itself
+    assert!(new.join("public/CNAME").exists());
+    for name in [".env", "send.php", "index.json", "a.php~", "server.key", "dump.sql.gz", "id_rsa"] {
+        assert!(!new.join("public").join(name).exists(), "{name}");
+    }
+    assert_eq!(hypra(&["site", to]).0, 0);
+    // never over something, never into the old site, never without a folder for it
+    assert_eq!(hypra(&["from-html", from, "--out", to]).0, 2);
+    assert_eq!(hypra(&["from-html", from, "--out", old.join("x/../y").to_str().unwrap()]).0, 2);
+    assert_eq!(hypra(&["from-html", from, "--out", dir.join("no/../old/y").to_str().unwrap()]).0, 2);
+    assert!(!old.join("y").exists());
+    assert_eq!(hypra(&["from-html", from]).0, 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

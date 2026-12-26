@@ -508,7 +508,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// Letters, digits, dashes, dots and underscores: a part of an address that's also a safe file name.
-fn is_slug(text: &str) -> bool {
+pub(crate) fn is_slug(text: &str) -> bool {
     text.starts_with(char::is_alphanumeric)
         && !text.ends_with('.')
         && text.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_'))
