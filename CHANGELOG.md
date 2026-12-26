@@ -3,7 +3,7 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
-## Unreleased
+## 0.7.0
 
 - `hypra check index.html` checks HTML pages: every message points at the tag and says how to fix it in HTML
 - `hypra from-html index.html` writes an HTML page as Hypra and lists its mistakes: missing alt text, inputs without
