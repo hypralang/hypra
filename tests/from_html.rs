@@ -276,3 +276,85 @@ fn a_message_about_minified_html_shows_what_is_around_the_tag() {
     let at = caret.chars().position(|c| c == '^').unwrap();
     assert!(code.chars().skip(at).collect::<String>().starts_with("<img src=a.jpg>"), "{shown}");
 }
+
+#[test]
+fn tags_close_where_a_browser_closes_them() {
+    for (html, hypra) in [
+        // a heading ends with any heading's closing tag, a forgotten button with the element around it
+        ("<h1>A</h2><p>b</p>", "h1 \"A\"\np \"b\"\n"),
+        ("<div><button>Go</div><p>next</p>", "div { button \"Go\" }\np \"next\"\n"),
+        ("<!--><p>a</p><!-- c -->", "p \"a\"\n// c\n"),
+        ("<ul><?php foreach ($a as $k => $v): ?><li><?= $v->name ?>x</li><% a > b %></ul>", "ul {\n  li \"x\"\n}\n"),
+        (
+            "<svg><foreignObject><p>a</p></foreignObject><style/><path d=M0 /></svg><p>b",
+            "svg {\n  foreignObject {\n    p \"a\"\n  }\n  style\n  path(d: \"M0\")\n}\np \"b\"\n",
+        ),
+        (
+            "<table><tr><th>H<tbody><tr><td>b</table>",
+            "table {\n  tr {\n    th \"H\"\n  }\n  tbody {\n    tr {\n      td \"b\"\n    }\n  }\n}\n",
+        ),
+        (
+            "<object data=a><param name=m value=x><param name=n><embed src=z></object>",
+            "object(data: \"a\") {\n  param(name: \"m\", value: \"x\")\n  param(name: \"n\")\n  embed(\"z\")\n}\n",
+        ),
+    ] {
+        assert_eq!(body(html), hypra, "{html}");
+    }
+}
+
+#[test]
+fn hypras_own_words_are_not_elements() {
+    // `raw` would write its text as HTML
+    let converted = convert("<raw>&lt;script&gt;alert(1)&lt;/script&gt;</raw><if>a</if><slot>b</slot>");
+    let html = compiled(&converted);
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;ab") && !html.contains("<script"), "{html}");
+    assert!(converted.notes.iter().any(|n| n.message.contains("`<raw>`")));
+    // where these are elements, they stay
+    assert!(body("<svg><use href='#a'/></svg>").contains("use(href: \"#a\")"));
+    assert!(body("<my-card><template shadowrootmode=open><slot></slot></template></my-card>").contains("slot"));
+}
+
+#[test]
+fn nothing_the_head_says_is_lost_quietly() {
+    let page = |head: &str| convert(&format!("<html lang=en title=x><head><title>A</title>{head}</head><body>x"));
+    let robots = page("<meta name=robots content=noindex><meta name=robots content=nofollow>");
+    assert!(robots.source.contains("robots: \"noindex, nofollow\""), "{}", robots.source);
+    assert!(!robots.source.contains("title: \"x\"") && robots.notes[0].message.contains("`title` on `<html>`"));
+    let images = page("<meta property=og:image content=/a.png><meta property=og:image content=/b.png>").source;
+    assert!(images.contains("content: \"/a.png\"") && images.contains("content: \"/b.png\""), "{images}");
+    let twice = page("<meta name=description content=one><meta name=description content=two>");
+    assert!(twice.source.contains("\"one\"") && twice.notes.iter().any(|n| n.message.contains("second description")));
+}
+
+#[test]
+fn web_components_keep_their_values() {
+    assert_eq!(
+        body("<my-tabs selected=\"2\" open=\"false\" loop=3 wide></my-tabs>"),
+        "my-tabs(selected: \"2\", open: \"false\", loop: \"3\", wide: true)\n"
+    );
+}
+
+#[test]
+fn every_named_character_is_known() {
+    assert_eq!(body("<p>&lang;&rightarrow;&NotEqualTilde;&half;&half &notit;</p>"), "p \"⟨→≂̸½&half ¬it;\"\n");
+}
+
+#[test]
+fn old_encodings_are_read_or_refused() {
+    use hypra::from_html::text;
+    assert_eq!(text("Été".as_bytes()), Ok(("Été".to_string(), false)));
+    assert_eq!(
+        text(b"<meta charset=\"iso-8859-1\">\xc9t\xe9 \x80"),
+        Ok(("<meta charset=\"iso-8859-1\">Été €".into(), true))
+    );
+    assert_eq!(text(b"<meta charset=shift_jis>\x83\x81"), Err("shift_jis".into()));
+    assert_eq!(text(b"\xff\xfea\0"), Err("UTF-16".into()));
+}
+
+#[test]
+fn many_scripts_take_no_longer_than_as_much_text() {
+    let html = "<script>let a = 1;</script><p>word</p>".repeat(20_000);
+    let start = std::time::Instant::now();
+    assert!(convert(&html).source.len() > html.len() / 2);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+}

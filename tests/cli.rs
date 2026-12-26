@@ -145,6 +145,12 @@ fn from_html_writes_the_page_once_and_reports_its_mistakes() {
     let (code, stderr) = hypra(&args);
     assert_eq!(code, 2);
     assert!(stderr.contains("already exists"), "{stderr}");
+    // the pages after one that exists are still written
+    let next = dir.join("b.html");
+    std::fs::write(&next, "<title>B</title>").unwrap();
+    let (code, _) =
+        hypra(&["from-html", page.to_str().unwrap(), next.to_str().unwrap(), "--out", out.to_str().unwrap()]);
+    assert!(code == 2 && out.join("b.hypra").exists());
     assert_eq!(hypra(&["from-html"]).0, 2);
     assert_eq!(hypra(&["from-html", "--out"]).0, 2);
     assert_eq!(hypra(&["from-html", "missing.html"]).0, 2);

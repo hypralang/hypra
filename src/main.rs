@@ -112,13 +112,7 @@ fn run() -> ExitCode {
     let (mut errors, mut warnings) = (0, 0);
     for Input { file, out } in &inputs {
         if cmd == "check" && is_html(file) {
-            let html = match fs::read(file) {
-                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                Err(e) => {
-                    eprintln!("can't read {file}: {e}");
-                    return ExitCode::from(2);
-                }
-            };
+            let Some(html) = html_text(file, fs::read(file)) else { return ExitCode::from(2) };
             let checked = hypra::from_html::check(&html);
             let sources = [Source { path: file.clone(), text: html }];
             report(&checked.diagnostics, &sources, file, json_format, &mut all);
@@ -206,36 +200,38 @@ fn from_html(args: &[String]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     }
-    let (mut errors, mut warnings) = (0, 0);
-    let mut written = std::collections::HashSet::new();
+    let target = |file: &str| {
+        let path = Path::new(file).with_extension("hypra");
+        out.map_or(path.clone(), |out| Path::new(out).join(path.file_name().unwrap_or_default()))
+    };
+    let mut targets = std::collections::HashSet::new();
+    if let Some(twice) = files.iter().map(|f| target(f)).find(|t| !targets.insert(t.clone())) {
+        eprintln!("two pages would be written to {}; give each its own --out folder", twice.display());
+        return ExitCode::from(2);
+    }
+    let (mut errors, mut warnings, mut skipped) = (0, 0, false);
     for file in &files {
-        let bytes = if stdin {
+        let html = if stdin {
             let mut bytes = vec![];
             std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes).map(|_| bytes)
         } else {
             fs::read(file)
         };
-        let html = match bytes {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-            Err(e) => {
-                eprintln!("can't read {file}: {e}");
-                return ExitCode::from(2);
-            }
-        };
+        let Some(html) = html_text(file, html) else { return ExitCode::from(2) };
         let converted = hypra::from_html::convert(&html);
-        let mut path = Path::new(file).with_extension("hypra");
+        let mut path = target(file);
         if stdin {
             path = PathBuf::from("page.hypra");
             print!("{}", converted.source);
         } else {
-            if let Some(out) = out {
-                path = Path::new(out).join(path.file_name().unwrap_or_default());
-            }
             // someone may have worked on it since
             if path.exists() {
-                let problem = if written.contains(&path) { "is written by another page too" } else { "already exists" };
-                eprintln!("{} {problem}; remove it, or give --out another folder", path.display());
-                return ExitCode::from(2);
+                eprintln!(
+                    "{} already exists, so {file} is skipped; remove it, or give --out another folder\n",
+                    path.display()
+                );
+                skipped = true;
+                continue;
             }
             let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
             let saved = folder.map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&path, &converted.source));
@@ -243,7 +239,6 @@ fn from_html(args: &[String]) -> ExitCode {
                 eprintln!("can't write {}: {e}", path.display());
                 return ExitCode::from(2);
             }
-            written.insert(path.clone());
             eprintln!("✔ {}", path.display());
         }
         for note in &converted.notes {
@@ -261,7 +256,24 @@ fn from_html(args: &[String]) -> ExitCode {
         warnings += result.diagnostics.len() - found;
     }
     eprintln!("{}, {}", plural(errors, "error"), plural(warnings, "warning"));
-    ExitCode::SUCCESS
+    if skipped { ExitCode::from(2) } else { ExitCode::SUCCESS }
+}
+
+/// The text of an HTML file, or `None` after saying why it can't be read.
+fn html_text(file: &str, bytes: std::io::Result<Vec<u8>>) -> Option<String> {
+    let bytes = bytes.map_err(|e| eprintln!("can't read {file}: {e}")).ok()?;
+    match hypra::from_html::text(&bytes) {
+        Ok((text, guessed)) => {
+            if guessed {
+                eprintln!("note: {file} isn't UTF-8, so it's read as Windows-1252\n");
+            }
+            Some(text)
+        }
+        Err(encoding) => {
+            eprintln!("{file} is in {encoding}; save it as UTF-8 first");
+            None
+        }
+    }
 }
 
 /// `hypra new my-site`.

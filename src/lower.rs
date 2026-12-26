@@ -490,7 +490,9 @@ impl<'a> Lowerer<'a> {
         let mut rest = items;
         while let Some((item, after)) = rest.split_first() {
             // a line of text next to a block, like the text before a list in a list item, stays one line
-            let run = rest.iter().position(|i| !is_inline_item(i)).unwrap_or(rest.len());
+            // `for` and `if` keep lines of their own, so a list of tags isn't glued together
+            let joins = |i: &Item| matches!(i, Item::Text(_) | Item::Element(_)) && is_inline_item(i);
+            let run = rest.iter().position(|i| !joins(i)).unwrap_or(rest.len());
             let line = &rest[..run];
             if run > 1 && line.iter().any(|i| matches!(i, Item::Text(_))) {
                 rest = &rest[run..];
@@ -1280,7 +1282,7 @@ impl<'a> Lowerer<'a> {
                 let inner_scopes = std::mem::replace(&mut self.scopes, frame.scopes.clone());
                 let inner_root = std::mem::replace(&mut self.root_visible, frame.root_visible);
                 for item in items {
-                    self.items(std::slice::from_ref(item), depth);
+                    self.items(item, depth);
                 }
                 self.scopes = inner_scopes;
                 self.root_visible = inner_root;

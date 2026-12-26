@@ -11,6 +11,7 @@ use crate::parser::{Braces, Item, Piece, pieces};
 use parse::{Document, Element, Node, Tag, parse};
 
 pub use check::{Checked, check};
+pub use entities::text;
 
 /// Something in the HTML that Hypra can't write as it was, or that a browser had to repair.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,7 +96,7 @@ impl Writer<'_> {
     }
 
     fn page(&mut self, mut doc: Document) {
-        let mut head = Head::take(&mut doc);
+        let mut head = Head::take(&mut doc, self.notes);
         head.rest = self.cleaned(head.rest, false);
         self.settings = std::mem::take(&mut head.tags);
         self.tags.push(doc.html.tag);
@@ -118,6 +119,12 @@ impl Writer<'_> {
             self.note(
                 "the page doesn't say its language; Hypra writes lang=\"en\" unless the page has `lang: \"...\"`",
             );
+        }
+        for name in elements::page_settings().into_iter().filter(|name| *name != "lang") {
+            if doc.html.attr(name).is_some() {
+                self.note(format!("`{name}` on `<html>` is a setting of the page in Hypra, so it's left out"));
+                doc.html.attrs.retain(|(n, _)| n != name);
+            }
         }
         doc.html.attrs.retain(|(name, value)| {
             !name.starts_with("xmlns") && !(name == "lang" && value.as_ref().is_none_or(|v| v.is_empty()))
@@ -155,7 +162,7 @@ impl Writer<'_> {
 
     /// The nodes with their whitespace as a browser shows it, and names Hypra knows.
     fn cleaned(&mut self, nodes: Vec<Node>, foreign: bool) -> Vec<Node> {
-        let mut nodes = self.renamed(nodes, foreign);
+        let mut nodes = self.renamed(nodes, foreign, false);
         spaces(&mut nodes, &mut true);
         spaces_at_end(&mut nodes, &mut true);
         spaces_outside(&mut nodes);
@@ -163,7 +170,7 @@ impl Writer<'_> {
         nodes
     }
 
-    fn renamed(&mut self, nodes: Vec<Node>, foreign: bool) -> Vec<Node> {
+    fn renamed(&mut self, nodes: Vec<Node>, foreign: bool, template: bool) -> Vec<Node> {
         let mut out = vec![];
         for node in nodes {
             let Node::Element(mut el) = node else {
@@ -172,10 +179,20 @@ impl Writer<'_> {
             };
             let inside = (foreign && el.name != "foreignObject") || html::is_foreign(&el.name);
             let children = std::mem::take(&mut el.children);
-            el.children = if is_code(&el.name) { children } else { self.renamed(children, inside) };
-            if !is_word(&el.name) {
+            el.children = if is_code(&el.name) {
+                children
+            } else {
+                self.renamed(children, inside, template || el.name == "template")
+            };
+            // names that mean something else in Hypra: `<raw>` would write its text as HTML
+            let taken = match el.name.as_str() {
+                "use" => !foreign,
+                "slot" => !template,
+                name => RESERVED.contains(&name),
+            };
+            if taken || !is_word(&el.name) {
                 // `<o:p>` from Word, `<sodipodi:namedview>` from a drawing program
-                self.note(format!("`<{}>` isn't an element of HTML; what's in it stays", el.name));
+                self.note(format!("`<{}>` can't be written in Hypra; what's in it stays", el.name));
                 out.append(&mut el.children);
                 continue;
             }
@@ -369,8 +386,13 @@ impl Writer<'_> {
     }
 }
 
+/// Words of Hypra that aren't elements of HTML.
+const RESERVED: &[&str] =
+    &["page", "props", "raw", "allow", "action", "field", "component", "layout", "if", "else", "for"];
+
 fn attribute_value(tag: &str, name: &str, value: Option<&str>, foreign: bool) -> String {
-    let boolean = html::BOOLEAN_ATTRIBUTES.contains(&name) && !foreign;
+    // a web component gives its attributes meanings of its own: `<my-tabs selected="2">`
+    let boolean = html::BOOLEAN_ATTRIBUTES.contains(&name) && !foreign && !html::is_custom_element(tag);
     match value {
         // any value turns a boolean attribute on, "false" too; `hidden` also has a value of its own
         Some(text) if boolean && !(name == "hidden" && text.eq_ignore_ascii_case("until-found")) => "true".into(),
@@ -413,7 +435,7 @@ struct Head {
 }
 
 impl Head {
-    fn take(doc: &mut Document) -> Head {
+    fn take(doc: &mut Document, notes: &mut Vec<Note>) -> Head {
         let mut head = Head { title: None, settings: vec![], tags: vec![], rest: vec![] };
         let mut nodes = std::mem::take(&mut doc.head);
         if !doc.whole {
@@ -429,32 +451,50 @@ impl Head {
             .partition(|n| matches!(n, Node::Element(e) if e.name == "title" || is_description(e)));
         doc.body.children = body;
         nodes.extend::<Vec<Node>>(found);
-        for node in &nodes {
-            let Node::Element(el) = node else { continue };
-            if el.name == "title" && head.title.is_none() {
-                let text = match el.children.first() {
-                    Some(Node::Text(text)) => collapsed(text).trim().to_string(),
-                    _ => String::new(),
-                };
-                head.title = Some(text);
-                head.tags.push(("title", el.tag));
-            } else if let Some((name, value)) = setting(el)
-                && !head.settings.iter().any(|(n, _)| *n == name)
-            {
-                head.settings.push((name, value));
-                head.tags.push((name, el.tag));
+        // more than one image doesn't fit the setting, so they stay as they are
+        let images = nodes.iter().filter(|n| matches!(n, Node::Element(e) if is_image(e))).count();
+        let mut rest = vec![];
+        for node in nodes {
+            let el = match node {
+                Node::Element(el) => el,
+                Node::Comment(text) if !is_conditional(&text) => {
+                    rest.push(Node::Comment(text));
+                    continue;
+                }
+                _ => continue,
+            };
+            if el.name == "title" {
+                if head.title.is_none() {
+                    let text = match el.children.first() {
+                        Some(Node::Text(text)) => collapsed(text).trim().to_string(),
+                        _ => String::new(),
+                    };
+                    head.title = Some(text);
+                    head.tags.push(("title", el.tag));
+                }
+                continue;
+            }
+            let Some((name, value)) = setting(&el).filter(|_| images < 2 || !is_image(&el)) else {
+                rest.push(Node::Element(el));
+                continue;
+            };
+            match head.settings.iter_mut().find(|(n, _)| *n == name) {
+                // each robots tag adds to the others
+                Some((_, all)) if name == "robots" => *all = format!("{all}, {value}"),
+                Some(_) => {
+                    let message = format!("the page has a second {name}, which is left out");
+                    notes.push(Note { line: el.tag.line, message });
+                }
+                None => {
+                    head.settings.push((name, value));
+                    head.tags.push((name, el.tag));
+                }
             }
         }
         head.settings
             .sort_by_key(|(name, _)| ["description", "canonical", "image", "robots"].iter().position(|n| n == name));
-        head.rest = nodes
-            .into_iter()
-            .filter(|node| match node {
-                Node::Element(el) => el.name != "title" && setting(el).is_none() && !head.is_written(el),
-                Node::Comment(text) => !is_conditional(text),
-                Node::Text(_) => false,
-            })
-            .collect();
+        rest.retain(|node| !matches!(node, Node::Element(el) if head.is_written(el)));
+        head.rest = rest;
         head
     }
 
@@ -484,6 +524,10 @@ impl Head {
     }
 }
 
+fn is_image(el: &Element) -> bool {
+    el.name == "meta" && el.attr("property") == Some("og:image")
+}
+
 fn is_description(el: &Element) -> bool {
     el.name == "meta" && el.attr("name").is_some_and(|n| n.eq_ignore_ascii_case("description"))
 }
@@ -494,7 +538,7 @@ fn setting(el: &Element) -> Option<(&'static str, String)> {
     match el.name.as_str() {
         "meta" if is_description(el) => Some(("description", content()?)),
         "meta" if el.attr("name").is_some_and(|n| n.eq_ignore_ascii_case("robots")) => Some(("robots", content()?)),
-        "meta" if el.attr("property") == Some("og:image") => Some(("image", content()?)),
+        "meta" if is_image(el) => Some(("image", content()?)),
         "link" if el.attr("rel").is_some_and(|r| r.eq_ignore_ascii_case("canonical")) => {
             Some(("canonical", el.attr("href")?.trim().to_string()))
         }

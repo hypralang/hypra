@@ -59,7 +59,7 @@ div(class: "card") {
 ```
 
 It takes several files, `--out dir` for another folder, and `-` to read from stdin and write to stdout. It never
-overwrites a `.hypra` file. The messages point into the new file, where you fix them. The mistakes were in the page before, so finding some isn't a failure: the file is
+overwrites a `.hypra` file: a page that has one is skipped. The messages point into the new file, where you fix them. The mistakes were in the page before, so finding some isn't a failure: the file is
 written, and the exit code is 0. `hypra build` refuses the page until its errors are fixed.
 
 ## What stays the same

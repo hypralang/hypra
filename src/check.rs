@@ -812,7 +812,7 @@ impl<'a> Checker<'a> {
                         match given_content(content, e) {
                             Some(items) => {
                                 for item in items {
-                                    self.outline(std::slice::from_ref(item), walk, out);
+                                    self.outline(item, walk, out);
                                 }
                             }
                             None => self.outline(&e.children, walk, out),

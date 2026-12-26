@@ -724,4 +724,9 @@ fn lists_can_be_written_in_the_page() {
 fn a_line_of_text_next_to_a_block_gets_no_extra_spaces() {
     let html = html("  h1 \"T\"\n  ul { li { \"See \" a(\"/faq\") \"the FAQ\" \".\" ul { li \"x\" } } }", json!({}));
     assert!(html.contains("See <a href=\"/faq\">the FAQ</a>.\n"), "{html}");
+    // the same for content given to a component, while a loop's items keep their lines
+    let source = "component Card() { div { slot } }\npage(title: \"T\", robots: \"noindex\") {\n  h1 \"T\"\n  \
+                  Card { \"See \" b \"this\" \".\" ul { li \"x\" } }\n  div { \"Tags:\" for t in [\"a\", \"b\"] { b \"{t}\" } p \"x\" }\n}\n";
+    let html = compile(source, &json!({}), "t").output.unwrap().html;
+    assert!(html.contains("See <b>this</b>.\n") && html.contains("<b>a</b>\n"), "{html}");
 }

@@ -44,6 +44,9 @@ const MAX_DEPTH: usize = 200;
 /// Elements whose content is text up to their closing tag; in the last two, `&amp;` is a character.
 const TEXT_ONLY: &[&str] = &["script", "style", "iframe", "noembed", "noframes", "xmp", "textarea", "title"];
 
+/// Elements of older HTML without content or closing tag.
+const OLD_VOID: &[&str] = &["basefont", "bgsound", "frame", "keygen", "param"];
+
 /// Tags that end an open `<p>`.
 #[rustfmt::skip]
 const ENDS_P: &[&str] = &[
@@ -62,8 +65,8 @@ const OPTIONAL_END: &[&str] = &[
     "rt", "rp",
 ];
 
-/// A tag outside these can't close or end what's outside them.
-const WALLS: &[&str] = &["td", "th", "caption", "table", "template", "button", "object", "svg", "math"];
+/// A closing tag in one of these can't close what's outside it.
+const WALLS: &[&str] = &["td", "th", "caption", "table", "template", "object", "svg", "math"];
 
 /// The page: what's on `<html>` and `<body>`, and what's in the head and the body.
 #[derive(Default)]
@@ -119,6 +122,10 @@ impl Builder<'_> {
             return &rest[end..];
         };
         if let Some(comment) = tag.strip_prefix("!--") {
+            // `<!-->` is a whole comment
+            if let Some(after) = comment.strip_prefix('>').or(comment.strip_prefix("->")) {
+                return after;
+            }
             let (text, after) = comment.split_once("-->").unwrap_or((comment, ""));
             self.add(Node::Comment(text.to_string()));
             return after;
@@ -129,7 +136,14 @@ impl Builder<'_> {
             return after;
         }
         if tag.starts_with(['!', '?', '%']) {
-            let (text, after) = tag.split_once('>').unwrap_or((tag, ""));
+            // PHP and templates have `>` in their code: `<?php foreach ($a as $k => $v): ?>`
+            let end = match tag.as_bytes() {
+                [b'%', ..] => "%>",
+                [b'?', b'=' | b' ' | b'\n' | b'\r' | b'\t', ..] => "?>",
+                _ if tag.get(..4).is_some_and(|t| t.eq_ignore_ascii_case("?php")) => "?>",
+                _ => ">",
+            };
+            let (text, after) = tag.split_once(end).unwrap_or((tag, ""));
             if text.to_ascii_lowercase().starts_with("!doctype") {
                 self.doc.whole = true;
             } else if !text.starts_with("?xml") {
@@ -167,8 +181,8 @@ impl Builder<'_> {
                 false => el.attrs.push((key, value)),
             }
         }
-        if !text_only {
-            let void = html::is_void(&el.name) || (foreign && closed);
+        if !text_only || (foreign && closed) {
+            let void = html::is_void(&el.name) || OLD_VOID.contains(&el.name.as_str()) || (foreign && closed);
             if closed && !void && !html::is_foreign(&el.name) {
                 self.note(
                     line,
@@ -178,8 +192,7 @@ impl Builder<'_> {
             self.start(el, void || (closed && !foreign && matches!(written, "svg" | "math")));
             return after;
         }
-        let close = format!("</{}", el.name);
-        let end = after.to_ascii_lowercase().find(&close).unwrap_or(after.len());
+        let end = closing_tag(after, &el.name).unwrap_or(after.len());
         let content = after[..end].replace("\r\n", "\n");
         let content = match el.name.as_str() {
             "title" => decoded(&content, false),
@@ -255,7 +268,7 @@ impl Builder<'_> {
             self.note(el.tag.line, "a form inside a form isn't possible; browsers leave its tag out".into());
             return;
         }
-        if name == "a" && self.within("a", &[]) {
+        if name == "a" && self.within("a") {
             self.note(el.tag.line, "a link inside a link isn't possible; browsers end the first one here".into());
             self.close_to("a");
         }
@@ -274,13 +287,10 @@ impl Builder<'_> {
         self.open.push(el);
     }
 
-    /// Whether `name` is open, with none of `walls` in between.
-    fn within(&self, name: &str, walls: &[&str]) -> bool {
-        let inner = self
-            .open
-            .iter()
-            .rev()
-            .find(|e| e.name == name || walls.contains(&e.name.as_str()) || WALLS.contains(&e.name.as_str()));
+    /// Whether `name` is open, with no wall in between; nor a button, which has paragraphs and links of its own.
+    fn within(&self, name: &str) -> bool {
+        let inner =
+            self.open.iter().rev().find(|e| e.name == name || e.name == "button" || WALLS.contains(&e.name.as_str()));
         inner.is_some_and(|e| e.name == name)
     }
 
@@ -292,8 +302,8 @@ impl Builder<'_> {
             "option" => &["option"],
             "optgroup" => &["option", "optgroup"],
             "td" | "th" => &["td", "th", "caption", "colgroup"],
-            "tr" => &["tr", "caption", "colgroup"],
-            "thead" | "tbody" | "tfoot" => &["thead", "tbody", "tfoot", "caption", "colgroup"],
+            "tr" => &["tr", "td", "th", "caption", "colgroup"],
+            "thead" | "tbody" | "tfoot" => &["thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup"],
             "rt" | "rp" => &["rt", "rp"],
             _ => &[],
         };
@@ -310,7 +320,7 @@ impl Builder<'_> {
                 self.close_to(end);
             }
         }
-        if ENDS_P.contains(&name) && self.within("p", &[]) {
+        if ENDS_P.contains(&name) && self.within("p") {
             self.close_to("p");
         }
     }
@@ -321,12 +331,15 @@ impl Builder<'_> {
             "body" | "html" => {}
             _ if html::is_void(name) => {}
             _ => {
-                let foreign = self.is_foreign();
-                let same = |e: &Element| e.name == name || (foreign && e.name.eq_ignore_ascii_case(name));
+                // the closing tag of any heading ends the one that's open; names in an SVG have capitals
+                let same = |e: &Element| e.name.eq_ignore_ascii_case(name) || (is_heading(name) && is_heading(&e.name));
                 let Some(at) = self.open.iter().rposition(same) else {
                     self.note(line, format!("`</{name}>` closes nothing"));
                     return;
                 };
+                if is_heading(name) && self.open[at].name != name {
+                    self.note(line, format!("`</{name}>` closes an `<{}>`", self.open[at].name));
+                }
                 let outside =
                     !WALLS.contains(&name) && self.open[at + 1..].iter().any(|e| WALLS.contains(&e.name.as_str()));
                 // `<b><div>x</b>` leaves the div open
@@ -364,6 +377,19 @@ impl Builder<'_> {
         }
         Some(name)
     }
+}
+
+fn is_heading(name: &str) -> bool {
+    matches!(name, "h1" | "h2" | "h3" | "h4" | "h5" | "h6")
+}
+
+/// Where `</name>` starts, in any case.
+fn closing_tag(text: &str, name: &str) -> Option<usize> {
+    let ends = |rest: &str| rest.starts_with(|c: char| c.is_ascii_whitespace() || matches!(c, '>' | '/'));
+    text.match_indices("</").map(|(i, _)| i).find(|i| {
+        let after = &text[i + 2..];
+        after.get(..name.len()).is_some_and(|n| n.eq_ignore_ascii_case(name)) && ends(&after[name.len()..])
+    })
 }
 
 type Attributes = Vec<(String, Option<String>)>;
