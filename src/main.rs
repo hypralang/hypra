@@ -11,9 +11,9 @@ const USAGE: &str = "usage:
   hypra build <file.hypra> [--data data.json] [--out dir]   html, md, json and webmcp.json from data
   hypra build <path>... --target php [--out dir]            PHP pages for the hypra/runtime package
   hypra build <path>... --target js [--out dir]             JavaScript modules for the hypra npm package
-  hypra check <path>... [--format json]                     checks files, or every .hypra file in a folder
+  hypra check <path>... [--strict] [--format json]          checks files and folders; --strict fails on warnings too
   hypra check <file.hypra> --data data.json                 also checks the data
-  hypra check <page.html>... [--format json]                checks HTML pages
+  hypra check <page.html or folder>...                      checks HTML pages, or a folder of them, like dist
   hypra from-html <page.html>... [--out dir] [--fields]     writes HTML pages as Hypra and checks them
   hypra from-html <folder> --out <new-site> [--fields]      turns a site of HTML pages into a Hypra site
   hypra from-html -                                         the same from stdin to stdout
@@ -62,7 +62,7 @@ fn run() -> ExitCode {
         _ => {}
     }
 
-    let Options { paths, data_path, out_dir, json_format, target } = match parse_options(cmd.as_str(), rest) {
+    let Options { paths, data_path, out_dir, json_format, strict, target } = match parse_options(cmd.as_str(), rest) {
         Ok(options) => options,
         Err(code) => return code,
     };
@@ -174,7 +174,7 @@ fn run() -> ExitCode {
         let files = if inputs.len() > 1 { format!("{}, ", plural(inputs.len(), "file")) } else { String::new() };
         eprintln!("{files}{}, {}", plural(errors, "error"), plural(warnings, "warning"));
     }
-    if errors > 0 { ExitCode::from(1) } else { ExitCode::SUCCESS }
+    if errors > 0 || (strict && warnings > 0) { ExitCode::from(1) } else { ExitCode::SUCCESS }
 }
 
 /// `hypra from-html index.html`: writes index.hypra next to it, or into `--out`, and reports what's wrong with the
@@ -608,7 +608,7 @@ struct Input {
 }
 
 /// The files the paths name: a file as it is, a folder as every `.hypra` file in it and its subfolders, which
-/// keep their place under `--out`. A build leaves out files that hold only components and layouts, since the
+/// keep their place under `--out`. A folder without any can be a built site, so `check` takes its HTML pages. A build leaves out files that hold only components and layouts, since the
 /// pages that import them build them, so a folder of them builds nothing.
 fn inputs(paths: &[String], build: bool) -> Result<Vec<Input>, String> {
     let mut inputs = vec![];
@@ -618,7 +618,14 @@ fn inputs(paths: &[String], build: bool) -> Result<Vec<Input>, String> {
             inputs.push(Input { file: path.clone(), out: PathBuf::new() });
             continue;
         }
-        for file in folder(path)? {
+        let files = match folder(path, is_hypra)? {
+            files if files.is_empty() && !build => folder(path, is_html)?,
+            files => files,
+        };
+        if files.is_empty() {
+            return Err(format!("{path} has no .hypra files{}", if build { "" } else { " or HTML pages" }));
+        }
+        for file in files {
             if build && fs::read_to_string(&file).is_ok_and(|src| is_library(&src)) {
                 continue;
             }
@@ -635,27 +642,28 @@ fn inputs(paths: &[String], build: bool) -> Result<Vec<Input>, String> {
     Ok(inputs)
 }
 
-/// The `.hypra` files in a folder and its subfolders, in order; a folder without any is a mistake.
-fn folder(path: &str) -> Result<Vec<PathBuf>, String> {
+/// The files of one kind in a folder and its subfolders, in order.
+fn folder(path: &str, wanted: fn(&str) -> bool) -> Result<Vec<PathBuf>, String> {
     let mut found = vec![];
-    hypra_files(Path::new(path), &mut found).map_err(|e| format!("can't read {path}: {e}"))?;
-    if found.is_empty() {
-        return Err(format!("{path} has no .hypra files"));
-    }
+    collect_files(Path::new(path), wanted, &mut found).map_err(|e| format!("can't read {path}: {e}"))?;
     found.sort();
     Ok(found)
 }
 
-/// Every `.hypra` file under `dir`, leaving out hidden folders and installed packages.
-fn hypra_files(dir: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
+fn is_hypra(file: &str) -> bool {
+    Path::new(file).extension().is_some_and(|e| e == "hypra")
+}
+
+/// Every wanted file under `dir`, leaving out hidden folders and installed packages.
+fn collect_files(dir: &Path, wanted: fn(&str) -> bool, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if path.is_dir() {
             if !name.starts_with('.') && !matches!(name, "node_modules" | "vendor") {
-                hypra_files(&path, found)?;
+                collect_files(&path, wanted, found)?;
             }
-        } else if path.extension().is_some_and(|e| e == "hypra") {
+        } else if wanted(name) {
             found.push(path);
         }
     }
@@ -685,6 +693,8 @@ struct Options {
     data_path: Option<String>,
     out_dir: PathBuf,
     json_format: bool,
+    /// Warnings fail too.
+    strict: bool,
     target: Target,
 }
 
@@ -694,6 +704,7 @@ fn parse_options(cmd: &str, rest: &[String]) -> Result<Options, ExitCode> {
     let mut data_path: Option<String> = None;
     let mut out_dir = PathBuf::from("dist");
     let mut json_format = false;
+    let mut strict = false;
     let mut target = Target::Static;
     let mut it = rest.iter();
     while let Some(arg) = it.next() {
@@ -718,6 +729,8 @@ fn parse_options(cmd: &str, rest: &[String]) -> Result<Options, ExitCode> {
                 ("--target", "js") => target = Target::Js,
                 _ => return Err(unknown("`static`, `php` or `js`")),
             }
+        } else if option == "--strict" && cmd == "check" {
+            strict = true;
         } else if !option.starts_with("--") {
             paths.push(arg.clone());
         } else {
@@ -733,7 +746,7 @@ fn parse_options(cmd: &str, rest: &[String]) -> Result<Options, ExitCode> {
         eprintln!("--data doesn't apply to --target php or js: the page receives its data when it renders");
         return Err(ExitCode::from(2));
     }
-    Ok(Options { paths, data_path, out_dir, json_format, target })
+    Ok(Options { paths, data_path, out_dir, json_format, strict, target })
 }
 
 /// Formats files in place, or with `--check` lists the ones that aren't formatted and changes nothing.
@@ -767,7 +780,11 @@ fn format_files(args: &[String]) -> ExitCode {
             files.push(path.clone());
             continue;
         }
-        match folder(path) {
+        match folder(path, is_hypra) {
+            Ok(found) if found.is_empty() => {
+                eprintln!("{path} has no .hypra files");
+                return ExitCode::from(2);
+            }
             Ok(found) => files.extend(found.iter().map(|f| f.to_string_lossy().into_owned())),
             Err(message) => {
                 eprintln!("{message}");

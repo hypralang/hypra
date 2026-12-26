@@ -51,7 +51,7 @@
             "url": "../runtime",
             "options": {
                 "versions": {
-                    "hypra/runtime": "0.8.1"
+                    "hypra/runtime": "0.8.2"
                 }
             }
         }

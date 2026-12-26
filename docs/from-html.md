@@ -18,8 +18,14 @@ error[A11Y-001]: image has no alt text
 1 error, 0 warnings
 ```
 
-This works on any HTML, also what another tool built: `hypra check dist/*.html` in CI fails when a page has an error,
-and `--format json` writes the messages for other programs. It writes no files and changes nothing. It reads the
+This works on any HTML, also what another tool built: `hypra check dist` checks every page in a folder and its
+subfolders. In CI it fails when a page has an error, and with `--strict` also for a warning, like an `id` used twice:
+
+```yaml
+- run: npx hypra check dist --strict
+```
+
+`--format json` writes the messages for other programs. It writes no files and changes nothing. It reads the
 page as text, so it doesn't see what scripts add or how the page looks; for that, use a tool that runs a browser, like
 [axe](https://github.com/dequelabs/axe-core).
 

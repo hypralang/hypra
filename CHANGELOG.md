@@ -3,6 +3,11 @@
 Hypra is pre-1.0: a minor version (0.2, 0.3) may change the language or its output, a patch version (0.1.1) only
 fixes and adds checks.
 
+## 0.8.2
+
+- `hypra check dist` checks every HTML page in a folder that has no `.hypra` files, like the output of another tool
+- `hypra check --strict` fails on warnings too, for CI
+
 ## 0.8.1
 
 Every rule was compared with axe-core on 50 real pages.
